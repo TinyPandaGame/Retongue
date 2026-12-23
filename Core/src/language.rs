@@ -47,6 +47,9 @@ impl Source {
             Cantonese=>"Translate into colloquial Hong Kong Cantonese in Traditional characters, as people text friends. Use 係, 唔, 嘅, 喺, 哋, 咗 and sentence particles where natural. Never output Mandarin wording or formal written Chinese.",
             Mandarin=>"Translate into natural mainland Mandarin in Simplified Chinese. Leave no Cantonese wording. Avoid translationese.",
         };
-        format!("{}{from}\n{to}", include_str!("prompt.txt"))
+        format!(
+            "{}Source (line 1): {from}\nTarget (line 2 only): {to}",
+            include_str!("prompt.txt")
+        )
     }
 }
