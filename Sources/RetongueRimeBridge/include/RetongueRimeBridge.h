@@ -25,6 +25,7 @@ int lf_rime_session_process_key(LFRimeSession *session, int keycode, int modifie
 int lf_rime_session_commit_composition(LFRimeSession *session);
 void lf_rime_session_clear(LFRimeSession *session);
 
+char *lf_rime_session_copy_input(LFRimeSession *session);
 char *lf_rime_session_take_commit(LFRimeSession *session);
 char *lf_rime_session_copy_preedit(LFRimeSession *session);
 int lf_rime_session_candidate_count(LFRimeSession *session);

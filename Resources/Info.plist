@@ -19,7 +19,7 @@
     <key>CFBundleShortVersionString</key>
     <string>0.2.2</string>
     <key>CFBundleVersion</key>
-    <string>8</string>
+    <string>9</string>
     <key>InputMethodConnectionName</key>
     <string>com.tinypanda.inputmethod.Retongue_Connection</string>
     <key>InputMethodServerControllerClass</key>
@@ -30,7 +30,7 @@
     <string>RetongueInputController</string>
     <key>RetongueInputMode</key>
     <string>Chinese</string>
-    <key>LSBackgroundOnly</key>
+    <key>LSUIElement</key>
     <true/>
     <key>LSMinimumSystemVersion</key>
     <string>26.0</string>

@@ -80,12 +80,14 @@ struct RetongueRimeChecks {
             exit(1)
         }
 
+        precondition(engine.rawInput == "nihao", "Expected the raw input before selection")
         let committed = engine.process(keyCode: 0x20)
         guard let text = committed.commit, !text.isEmpty else {
             fputs("Rime did not commit the first candidate\n", stderr)
             exit(1)
         }
 
+        precondition(engine.rawInput.isEmpty, "Old reading survived selection")
         for scalar in "ceshi".unicodeScalars {
             latest = engine.process(keyCode: Int32(scalar.value))
         }
@@ -94,6 +96,50 @@ struct RetongueRimeChecks {
             fputs("Rime did not produce the simplified candidate 测试 for ceshi: \(latest)\n", stderr)
             exit(1)
         }
+
+        engine.clear()
+        let input = InlineInput(engine: engine)
+        func type(_ letters: String) {
+            for code in letters.utf8 { precondition(input.key(Int32(code)) == .render) }
+        }
+        type("nihao")
+        precondition(input.key(32) == .render && input.state.marked == "你好")
+        precondition(input.state.reading == "nihao" && input.state.phase == .waiting)
+        type("ceshi")
+        precondition(input.key(RimeKey.return) == .translate && input.state.original == "你好测试")
+        let stale = input.begin()
+        type("ni")
+        input.receive("你好测试\nOld", final: true, revision: stale)
+        precondition(input.state.phase == .choosing)
+        precondition(input.key(RimeKey.escape) == .render && input.state.marked == "你好测试")
+        precondition(input.key(RimeKey.return, shift: true) == .commit("你好测试"))
+        precondition(input.finish() == nil)
+        type("nihao")
+        precondition(input.key(49) == .render && input.state.original == "你好")
+        type("ceshi")
+        precondition(input.key(63) == .render && input.state.original == "你好测试？")
+        let id = input.begin()
+        input.receive("你好测试？\nHi?", final: true, revision: id)
+        precondition(input.key(RimeKey.down) == .cycle(1))
+        precondition(input.key(32) == .commit("Hi?"))
+        type("nihao")
+        precondition(input.finish() == "你好" && input.finish() == nil)
+        type("ni")
+        _ = input.key(RimeKey.down)
+        let chosen = input.snapshot!.candidates[input.snapshot!.highlightedIndex].text
+        precondition(input.finish() == chosen)
+        type("nihao")
+        _ = input.key(32)
+        let another = input.begin()
+        input.receive("你好\nHi", final: true, revision: another)
+        precondition(input.key(RimeKey.escape) == .render && input.state.phase == .paused)
+        precondition(input.key(50) == .render && input.state.original == "你好2")
+        _ = input.key(46)
+        _ = input.key(51)
+        precondition(input.state.original == "你好2.3")
+        _ = input.key(RimeKey.escape)
+        precondition(input.state.marked.isEmpty)
+        print("Inline selection, undo, focus, shortcuts and stale callbacks passed")
 
         let files = try FileManager.default.contentsOfDirectory(atPath: userDataDirectory.path)
         guard !files.contains(where: { $0.hasSuffix(".userdb") }) else {
