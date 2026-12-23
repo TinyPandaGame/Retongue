@@ -6,6 +6,25 @@ Copyright (c) 2026 LinguaFlow contributors. The macOS input method incorporates
 code from version 0.2.2 under the MIT License. The original notice and full
 permission text are in `LICENSE` (bundled as `Retongue-LICENSE.txt`).
 
+## ds-input
+
+Copyright (c) 2026 Max Lv. The standalone translation core adapts the MIT
+licensed engine and C interface from revision `8467a16b`. The full license
+is in `Core/LICENSE`. No pretrained model or training data is included.
+
+## Rust dependencies used by the standalone benchmark
+
+Tokio is MIT licensed. Reqwest, serde, serde_json and native-tls are available
+under MIT or Apache-2.0. For exact versions see `Core/Cargo.lock`.
+
+The URL processing dependencies use ICU4X components under Unicode-3.0.
+See `Core/licenses/Unicode-ICU4X.txt` for icu_collections, icu_locale_core,
+icu_normalizer, icu_normalizer_data, icu_properties, icu_properties_data,
+icu_provider, litemap, potential_utf, tinystr, writeable, yoke, yoke-derive,
+zerofrom, zerofrom-derive, zerotrie, zerovec and zerovec-derive.
+The unicode-ident build dependency also includes Unicode data under the
+notice in `Core/licenses/Unicode-ident.txt`.
+
 ## librime
 
 - Project: <https://github.com/rime/librime>

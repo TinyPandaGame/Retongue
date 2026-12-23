@@ -8,3 +8,6 @@ xcuserdata/
 *.pkg
 *.zip
 *.sha256
+Core/target/
+.env
+.env.*
