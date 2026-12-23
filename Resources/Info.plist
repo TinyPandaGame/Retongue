@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>zh_CN</string>
+    <key>CFBundleDisplayName</key>
+    <string>Retongue 中文</string>
+    <key>CFBundleExecutable</key>
+    <string>RetongueIME</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.tinypanda.inputmethod.Retongue</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>Retongue</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>0.2.2</string>
+    <key>CFBundleVersion</key>
+    <string>8</string>
+    <key>InputMethodConnectionName</key>
+    <string>com.tinypanda.inputmethod.Retongue_Connection</string>
+    <key>InputMethodServerControllerClass</key>
+    <string>RetongueInputController</string>
+    <key>InputMethodServerDataSourceClass</key>
+    <string>RetongueInputController</string>
+    <key>InputMethodServerDelegateClass</key>
+    <string>RetongueInputController</string>
+    <key>RetongueInputMode</key>
+    <string>Chinese</string>
+    <key>LSBackgroundOnly</key>
+    <true/>
+    <key>LSMinimumSystemVersion</key>
+    <string>26.0</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>TICapsLockLanguageSwitchCapable</key>
+    <true/>
+    <key>TISIconIsTemplate</key>
+    <true/>
+    <key>TISInputSourceID</key>
+    <string>com.tinypanda.inputmethod.Retongue</string>
+    <key>TISIntendedLanguage</key>
+    <string>zh-Hans</string>
+    <key>tsInputMethodCharacterRepertoireKey</key>
+    <array>
+        <string>Hans</string>
+    </array>
+    <key>tsInputMethodIconFileKey</key>
+    <string>InputSourceIconTemplate.tiff</string>
+</dict>
+</plist>
