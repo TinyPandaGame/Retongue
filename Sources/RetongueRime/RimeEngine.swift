@@ -31,19 +31,25 @@ public struct RimeSnapshot: Equatable, Sendable {
     public let candidates: [RimeCandidate]
     public let highlightedIndex: Int
     public let commit: String?
+    public let spelling: String?
+    public let prefersSpelling: Bool
 
     public init(
         consumed: Bool,
         preedit: String,
         candidates: [RimeCandidate],
         highlightedIndex: Int,
-        commit: String?
+        commit: String?,
+        spelling: String? = nil,
+        prefersSpelling: Bool = false
     ) {
         self.consumed = consumed
         self.preedit = preedit
         self.candidates = candidates
         self.highlightedIndex = highlightedIndex
         self.commit = commit
+        self.spelling = spelling
+        self.prefersSpelling = prefersSpelling
     }
 }
 

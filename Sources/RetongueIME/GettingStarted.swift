@@ -161,7 +161,8 @@ struct GettingStarted: View {
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }.padding(16).background(Color.secondary.opacity(0.09), in: RoundedRectangle(cornerRadius: 12))
             Text(pair.direct ? "输入和输出语言相同，直接上屏。需要翻译时可从输入法菜单切换输出语言。" :
-                 "看到完整译文后按回车确认。按 Shift + 回车保留原文，按 Esc 退回原文继续编辑。")
+                 pair.source == .english ? "看到完整译文后按回车确认。按 Shift + 回车保留原文，按 Esc 退回原文继续编辑。" :
+                 "英文直接打，空格确认。中英混输时按回车翻译整句，再按回车上屏。Shift + 回车保留原文。")
                 .lineSpacing(4).fixedSize(horizontal: false, vertical: true)
             if !enabled {
                 Label("尚未启用，请先到「系统设置 → 键盘」添加 Retongue。", systemImage: "keyboard")

@@ -19,6 +19,7 @@ public struct InlineComposition {
     public private(set) var preedit = ""
     public private(set) var revision: UInt64 = 0
     public var original: String { segments.map(\.text).joined() }
+    public var hasEnglish: Bool { segments.contains { $0.text.utf8.contains { (65...90).contains($0) || (97...122).contains($0) } } }
     public var reading: String { segments.map(\.reading).filter { !$0.isEmpty }.joined(separator: " ") }
     public var marked: String { translation ?? (original + preedit) }
     public var full: Bool { original.unicodeScalars.count >= 280 }

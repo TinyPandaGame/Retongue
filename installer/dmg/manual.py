@@ -169,16 +169,16 @@ class Guide:
         self.text(LEFT, 306, "等待云端翻译时，光标旁的小圆圈会转动。第一段译文出现后，圆圈就会消失。", 14, "Body", AMBER)
 
         self.text(LEFT, 345, "选字与确认", 19, "Heading", INK)
-        self.text(442, 345, "切换输入和输出", 19, "Heading", INK)
-        self.line((420, 328), (420, 584))
+        self.text(442, 345, "中英混输", 19, "Heading", INK)
+        self.line((420, 328), (420, 554))
         for i, (keys, explanation) in enumerate([
-            (("↑", "↓"), "移动高亮，按空格或数字选字。"),
+            (("↑", "↓"), "移动高亮，按空格或候选序号选字。"),
             (("回车",), "立即翻译当前候选或已选好的原文。"),
             (("Shift", "+", "回车"), "保留原文上屏，翻译失败时也能用。"),
             (("Esc", "或", "退格"), "译完后恢复原文，暂停自动翻译。"),
             (("↓", "↑"), "云端译完后，换一种译法或回看上一种。"),
         ]):
-            y = 383 + i * 35
+            y = 377 + i * 31
             x = LEFT
             for name in keys:
                 if name in ("+", "或"):
@@ -186,25 +186,27 @@ class Guide:
                 else:
                     x = self.key(x, y, name) + 5
             self.text(161, y, explanation, 13, limit=411)
-        self.text(LEFT, 558, "选字后按空格可立即翻译，译完后再按空格可上屏。", 13, "Body", MUTED)
-        self.text(LEFT, 581, "英文空格只用于分词。切换应用会确认光标处的文字。", 13, "Body", MUTED)
+        self.text(LEFT, 532, "纯中文选字后，按空格可立即翻译，译完再按可上屏。", 13, "Body", MUTED)
+        self.text(LEFT, 553, "纯英文输入时空格分词。切换应用会确认光标处的文字。", 13, "Body", MUTED)
 
-        self.lines(442, 384, "从输入法菜单选择输入和输出，或点「交换方向」。",
-                   "简体、繁体用拼音，粤语用粤拼，英文直接打字。")
-        self.key(442, 451, "Control")
-        self.text(512, 450, "+", 13, "Latin")
-        self.key(530, 451, "Option")
-        self.text(597, 450, "+", 13, "Latin")
-        self.key(615, 451, "数字")
-        for x, y, digit, detail in [
-            (442, 491, "0", "在简体拼音和粤拼输入之间切换"),
-            (442, 532, "1", "输出简体中文"),
-            (442, 573, "2", "输出粤语"),
-            (635, 532, "3", "输出英文"),
-            (635, 573, "4", "输出繁体中文"),
+        self.text(442, 377, "试打「我在用GitHub写代码」，混输无需快捷键。")
+        for y, spelling, key, detail in [
+            (408, "wozaiyong", "空格", "用拼音选出「我在用」。"),
+            (439, "GitHub", "空格", "直接打英文，按空格确认。"),
+            (470, "xiedaima", "回车", "继续打拼音，按回车翻译整句。"),
         ]:
-            self.key(x, y, digit)
-            self.text(x + 37, y, detail, 13.5, limit=RIGHT)
+            self.text(442, y, spelling, 14, "Latin", AMBER)
+            self.key(532, y, key)
+            self.text(589, y, detail, 13)
+        self.text(442, 501, "译文完整出现后，再按回车上屏。")
+        self.key(442, 531, "0")
+        self.text(478, 531, "遇到 you 这样和拼音重合的词，单按 0 保留英文。", 13)
+        self.text(442, 553, "简体和繁体用拼音，粤语用粤拼。可在输入法菜单选语言。", 13, "Body", MUTED)
+
+        self.line((LEFT, 570), (RIGHT, 570))
+        self.text(LEFT, 596, "切换语言（可选）", 14, "Heading", INK)
+        self.text(173, 596, "Control + Option + 数字", 14, "Heading", AMBER)
+        self.text(351, 596, "0 切换拼音和粤拼输入。切换输出用 1 简体、2 粤语、3 英文、4 繁体。", 13)
         self.c.showPage()
 
     def help(self):

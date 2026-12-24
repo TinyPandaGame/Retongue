@@ -36,6 +36,17 @@
 | :---: | :---: | :---: |
 | <kbd>回车</kbd> | <kbd>Shift</kbd> + <kbd>回车</kbd> | <kbd>↓</kbd> 看下一条　<kbd>↑</kbd> 往回看 |
 
+## 一句话里夹着英文怎么打？
+
+不用切换输入法。试试直接打「我在用GitHub写代码」。
+
+| 打拼音 | 直接打英文 | 接着打拼音 |
+| :---: | :---: | :---: |
+| `wozaiyong` <kbd>空格</kbd> | `GitHub` <kbd>空格</kbd> | `xiedaima` <kbd>回车</kbd> |
+| 我在用 | 我在用GitHub | 我在用GitHub写代码 |
+
+混输时，回车才开始翻译整句。等译文出来，再按回车上屏。碰到 `you` 这样的词，空格选「有」，按 <kbd>0</kbd> 保留英文。
+
 ## 选本地翻译，还是云端模型？
 
 简体中文、繁体中文、英文和粤语都可以设为输入或输出语言。点双箭头就能对调方向。拼音、粤拼、英文输入和简繁转换都在本机完成，无需 API key。
@@ -65,7 +76,7 @@
 
 ## 第一次使用
 
-1. 打开 [DMG 安装包（10.63 MB）](https://github.com/TinyPandaGame/Retongue/releases/download/v0.0.1/Retongue-0.0.1-macOS-universal.dmg)，双击「安装 Retongue.pkg」。使用说明和卸载工具也在里面。
+1. 打开 [DMG 安装包](https://github.com/TinyPandaGame/Retongue/releases/download/v0.0.1/Retongue-0.0.1-macOS-universal.dmg)，双击「安装 Retongue.pkg」。使用说明和卸载工具也在里面。
 2. 在菜单栏的输入法菜单中选择 **Retongue**。如果找不到，打开「系统设置 → 键盘 → 文字输入 → 编辑」，点 ＋ 添加。
 3. 在引导中选择「简体中文 → 英文」并配置翻译服务。打开备忘录，试着用拼音打「我晚点到」，选完字稍停一下，就能看到开头演示的效果。
 

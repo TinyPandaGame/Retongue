@@ -184,10 +184,10 @@ final class RetongueInputController: IMKInputController {
         }
 
         let previous = input.state.revision
-        let symbol = event.characters?.utf8.first
-        let rawEnglish = input.pair.source == .english && (32...126).contains(key.keyCode)
-        let code = rawEnglish ? symbol.map(Int32.init) ?? key.keyCode : key.keyCode
-        switch input.key(code, shift: !rawEnglish && flags.contains(.shift)) {
+        let actual = event.characters?.unicodeScalars.first
+        let printable = (32...126).contains(key.keyCode) && actual?.isASCII == true
+        let code = printable ? actual.map { Int32($0.value) } ?? key.keyCode : key.keyCode
+        switch input.key(code, shift: !printable && flags.contains(.shift)) {
         case .pass:
             if !displayed.isEmpty { commitComposition(sender) }
             return false

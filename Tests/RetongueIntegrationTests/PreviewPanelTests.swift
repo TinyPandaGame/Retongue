@@ -137,6 +137,27 @@ final class PreviewPanelTests: XCTestCase {
         }
     }
 
+    func testEnglishSpellingAndMixedSentenceHint() throws {
+        for dark in [true, false] {
+            var state = InlineComposition()
+            state.compose("you")
+            let options = RimeSnapshot(consumed: true, preedit: "you",
+                candidates: ["有", "又", "由", "游", "右"].map { RimeCandidate(text: $0, comment: nil) },
+                highlightedIndex: 0, commit: nil, spelling: "you")
+            let row = try XCTUnwrap(PreviewRow(state, snapshot: options, maxWidth: 390, dark: dark))
+            XCTAssertTrue(row.items[0].selected)
+            XCTAssertTrue(row.items[5].text.string.hasPrefix("0"))
+            XCTAssertTrue(row.items[5].text.string.hasSuffix("you"))
+            XCTAssertLessThanOrEqual(row.bounds.width, 390)
+            state.select("你好", reading: "nihao")
+            state.select("GitHub", reading: "")
+            state.restore()
+            let hint = try XCTUnwrap(PreviewRow(state, snapshot: nil, maxWidth: 320, dark: dark))
+            XCTAssertTrue(hint.items.last?.text.string.contains("回车翻译整句") == true)
+            XCTAssertNil(hint.spinnerFrame)
+        }
+    }
+
     func testIdleAndWaitingDoNotShowSourceOrPanel() async {
         var state = InlineComposition()
         XCTAssertNil(PreviewRow(state, snapshot: nil, maxWidth: 500, dark: false))

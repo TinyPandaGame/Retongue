@@ -39,7 +39,13 @@ struct PreviewRow {
           pair: LanguagePair = LanguagePair(), notice: String? = nil) {
         let colors = Palette(dark: dark)
         palette = colors
-        let candidates = snapshot?.candidates ?? []
+        var candidates = snapshot?.candidates ?? []
+        let spellingIndex = snapshot?.spelling.map { spelling in
+            let index = candidates.count
+            candidates.append(RimeCandidate(text: spelling, comment: nil))
+            return index
+        }
+        let highlighted = snapshot?.prefersSpelling == true ? spellingIndex : snapshot?.highlightedIndex
         choosing = state.phase == .choosing && !candidates.isEmpty
         let width = min(maxWidth, 780)
         var entries: [Item] = []
@@ -57,8 +63,9 @@ struct PreviewRow {
             // left over among long candidates, including the last one on the page.
             let titles = candidates.map { Self.label($0.text, size: 16, color: colors.text, weight: .medium) }
             let digits = candidates.indices.map { i in
-                Self.label("\(i + 1)\u{2002}", size: 13,
-                           color: i == snapshot?.highlightedIndex ? colors.onAccent : colors.secondary,
+                let key = i == spellingIndex ? (snapshot?.prefersSpelling == true ? "英" : "0") : String(i + 1)
+                return Self.label(key + "\u{2002}", size: 13,
+                           color: i == highlighted ? colors.onAccent : colors.secondary,
                            weight: .semibold)
             }
             let count = CGFloat(titles.count)
@@ -72,7 +79,7 @@ struct PreviewRow {
                 remaining -= natural
             }
             for i in titles.indices {
-                let selected = i == snapshot?.highlightedIndex
+                let selected = i == highlighted
                 let label = NSMutableAttributedString(attributedString: digits[i])
                 label.append(Self.fit(titles[i], width: cap, focus: nil))
                 if selected {
@@ -91,6 +98,8 @@ struct PreviewRow {
                 let error = NSMutableAttributedString(attributedString: Self.label(reason, color: colors.error))
                 error.append(Self.label("   ⇧↩ 上屏原文", size: 13, color: colors.secondary))
                 message = error
+            case .paused where !state.limitReached && pair.source != .english && state.hasEnglish:
+                message = Self.label("回车翻译整句 · ⇧↩ 保留原文", size: 13, color: colors.secondary)
             case .translated, .translating:
                 if let corrected = state.corrected {
                     let content = NSMutableAttributedString(attributedString: Self.label(corrected, size: 16, color: colors.text))

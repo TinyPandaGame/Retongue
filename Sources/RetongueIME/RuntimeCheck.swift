@@ -13,6 +13,14 @@ enum RuntimeCheck {
         guard let controller = Bundle.main.object(forInfoDictionaryKey: "InputMethodServerControllerClass") as? String,
               NSClassFromString(controller) == RetongueInputController.self else { throw Failure.missingRuntime }
         let runtime = try AppEnvironment.prepareRuntime(userData: isolated)
+        let mixed = InlineInput(engine: try RimeEngine(runtime: runtime))
+        for code in "wozaiyong GitHub xiedaima ".utf8 {
+            guard mixed.key(Int32(code)) == .render else { throw Failure.badCandidate }
+        }
+        guard mixed.state.original == "我在用GitHub写代码", mixed.state.phase == .paused,
+              mixed.state.reading == "wozaiyong xiedaima", mixed.key(RimeKey.return) == .translate,
+              mixed.finish(original: true) == "我在用GitHub写代码", mixed.finish() == nil
+        else { throw Failure.badCandidate }
         let service = TranslationService()
         guard let session = service.session() else { throw Failure.missingRuntime }
         guard SettingsProvider(service: service) == .unconfigured,
@@ -77,7 +85,7 @@ enum RuntimeCheck {
         #else
         let cpu = "x86_64"
         #endif
-        print("Retongue \(cpu) OK: Swift, Rust, Rime, 4 onboarding samples, 16 directions, 4 API formats × 2 reasoning settings, \(modelCount) model choices, local and cloud routes")
+        print("Retongue \(cpu) OK: Swift, Rust, Rime, mixed input, 4 onboarding samples, 16 directions, 4 API formats × 2 reasoning settings, \(modelCount) model choices, local and cloud routes")
     }
 
     private enum Failure: Error { case missingRuntime, badCandidate, badLanguage, badService }
