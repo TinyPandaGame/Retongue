@@ -7,3 +7,6 @@
 [submodule "Vendor/rime-essay"]
 	path = Vendor/rime-essay
 	url = https://github.com/rime/rime-essay.git
+[submodule "Vendor/rime-cantonese"]
+	path = Vendor/rime-cantonese
+	url = https://github.com/rime/rime-cantonese.git

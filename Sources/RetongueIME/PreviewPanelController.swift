@@ -57,12 +57,12 @@ final class PreviewPanelController {
     }
 
     func update(owner: AnyObject, state: InlineComposition, snapshot: RimeSnapshot?,
-                anchor: NSRect, windowLevel: CGWindowLevel) {
+                anchor: NSRect, windowLevel: CGWindowLevel, pair: LanguagePair) {
         let screen = NSScreen.screens.first { $0.frame.intersects(anchor) } ?? NSScreen.main
         guard let frame = screen?.visibleFrame else { hide(owner: owner); return }
         let dark = surface.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let maxWidth = frame.width - 2 * UnifiedPanelLayout.screenMargin
-        guard let row = PreviewRow(state, snapshot: snapshot, maxWidth: maxWidth, dark: dark) else {
+        guard let row = PreviewRow(state, snapshot: snapshot, maxWidth: maxWidth, dark: dark, pair: pair) else {
             hide(owner: owner)
             return
         }

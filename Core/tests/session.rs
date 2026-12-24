@@ -111,3 +111,14 @@ fn ffi_rejects_bad_input_and_never_returns_key() {
         ds_engine_free(h);
     }
 }
+
+#[test]
+fn four_input_languages_are_accepted_by_the_core() {
+    let engine = EngineHandle::new(None).unwrap();
+    let session = Session::new(engine.engine_arc());
+    for a in ["zh-Hans", "zh-Hant", "en", "yue-Hant-HK"] {
+        for b in ["zh-Hans", "zh-Hant", "en", "yue-Hant-HK"] {
+            assert!(session.set_languages(a, b), "{a} to {b}");
+        }
+    }
+}

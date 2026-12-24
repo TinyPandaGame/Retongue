@@ -1,6 +1,6 @@
-# Keep the upstream defaults, but expose only Retongue's initial Simplified
-# Chinese full-pinyin schema in the input-source menu.
 patch:
   schema_list:
     - schema: luna_pinyin_simp
+    - schema: luna_pinyin
+    - schema: retongue_jyutping
   menu/page_size: 5

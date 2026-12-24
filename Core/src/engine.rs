@@ -224,9 +224,6 @@ impl Session {
         let (Some(from), Some(to)) = (Language::parse(from), Language::parse(to)) else {
             return false;
         };
-        if from == Language::English {
-            return false;
-        }
         self.change(|s| {
             s.from = from;
             s.to = to;
