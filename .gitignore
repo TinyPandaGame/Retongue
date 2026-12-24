@@ -8,6 +8,8 @@ xcuserdata/
 *.pkg
 *.zip
 *.sha256
+/Releases/Retongue-*/
+/Releases/Archive/*/Retongue-*/
 Core/target/
 .env
 .env.*

@@ -23,6 +23,7 @@ These rules apply to the whole repository.
 
 ## Development
 
+- Keep the Retongue product version at 0.0.1 for all internal changes and builds until the owner explicitly requests a new version.
 - Add a failing focused test/check before changing state-machine behavior.
 - Run both `retongue-core-checks` and `retongue-rime-checks` after input changes.
 - Build only the Chinese Retongue input method. Do not package the English input method or Apple Translation setup utility.

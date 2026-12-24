@@ -5,8 +5,50 @@ import RetongueRime
 /// A solid, non-vibrant surface keeps the text independent of the window behind it.
 @MainActor
 final class PreviewPanelView: NSView {
+    private var spinner: NSProgressIndicator?
+
     var row: PreviewRow? {
-        didSet { needsDisplay = true }
+        didSet {
+            updateSpinner()
+            needsDisplay = true
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        updateSpinner()
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        updateSpinner()
+    }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        updateSpinner()
+    }
+
+    private func updateSpinner() {
+        guard let frame = row?.spinnerFrame, window != nil, !isHiddenOrHasHiddenAncestor else {
+            spinner?.stopAnimation(nil)
+            spinner?.removeFromSuperview()
+            spinner = nil
+            return
+        }
+        if let spinner {
+            spinner.frame = frame
+            return
+        }
+        let indicator = NSProgressIndicator(frame: frame)
+        indicator.style = .spinning
+        indicator.controlSize = .small
+        indicator.isIndeterminate = true
+        indicator.isDisplayedWhenStopped = false
+        indicator.setAccessibilityLabel("翻译中")
+        addSubview(indicator)
+        indicator.startAnimation(nil)
+        spinner = indicator
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -38,6 +80,7 @@ final class PreviewPanelView: NSView {
 @MainActor
 final class PreviewPanelController {
     static let shared = PreviewPanelController()
+    var translationHost: NSView? { panel.isVisible ? surface : nil }
 
     private let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                                 backing: .buffered, defer: false)
@@ -57,12 +100,12 @@ final class PreviewPanelController {
     }
 
     func update(owner: AnyObject, state: InlineComposition, snapshot: RimeSnapshot?,
-                anchor: NSRect, windowLevel: CGWindowLevel, pair: LanguagePair) {
+                anchor: NSRect, windowLevel: CGWindowLevel, pair: LanguagePair, notice: String? = nil) {
         let screen = NSScreen.screens.first { $0.frame.intersects(anchor) } ?? NSScreen.main
         guard let frame = screen?.visibleFrame else { hide(owner: owner); return }
         let dark = surface.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let maxWidth = frame.width - 2 * UnifiedPanelLayout.screenMargin
-        guard let row = PreviewRow(state, snapshot: snapshot, maxWidth: maxWidth, dark: dark, pair: pair) else {
+        guard let row = PreviewRow(state, snapshot: snapshot, maxWidth: maxWidth, dark: dark, pair: pair, notice: notice) else {
             hide(owner: owner)
             return
         }

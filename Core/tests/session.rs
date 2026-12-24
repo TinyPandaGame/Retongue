@@ -122,3 +122,23 @@ fn four_input_languages_are_accepted_by_the_core() {
         }
     }
 }
+
+#[test]
+fn changing_protocol_invalidates_the_credential() {
+    let handle = EngineHandle::new(None).unwrap();
+    let engine = handle.engine();
+    engine.set_api_key("fixture");
+    engine
+        .set_config_json(r#"{"api_format":"messages","reasoning":true}"#)
+        .unwrap();
+    assert!(engine.config_snapshot().api_key.is_empty());
+    let settings: serde_json::Value =
+        serde_json::from_str(&engine.get_config_json().unwrap()).unwrap();
+    assert_eq!(settings["reasoning"], true);
+    assert!(engine
+        .set_config_json(r#"{"api_format":"unknown"}"#)
+        .is_err());
+    assert!(engine
+        .set_config_json(r#"{"api_format":"gemini","model":"../bad"}"#)
+        .is_err());
+}

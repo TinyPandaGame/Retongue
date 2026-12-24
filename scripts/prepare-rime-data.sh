@@ -4,41 +4,20 @@ set -euo pipefail
 
 project_dir=${0:A:h:h}
 destination=${1:-"$project_dir/.build/rime-shared"}
-opencc_data_directory=${RETONGUE_OPENCC_DATA_DIR:-}
-opencc_binary=${RETONGUE_OPENCC_BINARY:-}
-
-if [[ -z "$opencc_data_directory" ]]; then
-  if ! command -v brew >/dev/null 2>&1; then
-    echo "Homebrew OpenCC data was not found; install librime or set RETONGUE_OPENCC_DATA_DIR." >&2
-    exit 69
-  fi
-  opencc_prefix=$(brew --prefix opencc 2>/dev/null) || {
-    echo "Homebrew OpenCC data was not found; install librime or set RETONGUE_OPENCC_DATA_DIR." >&2
-    exit 69
-  }
-  opencc_data_directory="$opencc_prefix/share/opencc"
-  [[ -n "$opencc_binary" ]] || opencc_binary="$opencc_prefix/bin/opencc"
-fi
-
-if [[ -z "$opencc_binary" ]]; then
-  opencc_binary=$(command -v opencc 2>/dev/null || true)
-fi
+runtime="$project_dir/.build/universal/runtime"
+opencc_data_directory="$runtime/share/opencc"
+opencc_binary="$runtime/bin/opencc"
 if [[ ! -x "$opencc_binary" ]]; then
-  echo "OpenCC command-line validation tool was not found; set RETONGUE_OPENCC_BINARY." >&2
-  exit 69
+  "$project_dir/scripts/prepare-librime.sh"
 fi
 
 opencc_resources=(
   t2s.json
   t2hk.json
   t2tw.json
-  CJK_Compatibility_Ideographs.ocd2
   TSPhrases.ocd2
-  TSCharactersExt.ocd2
   TSCharacters.ocd2
-  HKVariantsPhrases.ocd2
   HKVariants.ocd2
-  TWVariantsPhrases.ocd2
   TWVariants.ocd2
 )
 

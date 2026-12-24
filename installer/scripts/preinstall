@@ -5,6 +5,9 @@ set -u
 # InputMethodKit keeps the active input source process alive. Stop the old
 # binaries before Installer replaces their bundles so the next activation
 # always loads one coherent version.
-/usr/bin/pkill -x RetongueIME >/dev/null 2>&1 || true
+if [[ "${3:-/}" == / && -d "/Library/Input Methods/Retongue.app" ]]; then
+  /usr/bin/pkill -f '^/Library/Input Methods/Retongue[.]app/Contents/MacOS/RetongueIME( |$)' \
+    >/dev/null 2>&1 || true
+fi
 
 exit 0

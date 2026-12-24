@@ -16,13 +16,9 @@ struct RetongueRimeChecks {
             "t2s.json",
             "t2hk.json",
             "t2tw.json",
-            "CJK_Compatibility_Ideographs.ocd2",
             "TSPhrases.ocd2",
-            "TSCharactersExt.ocd2",
             "TSCharacters.ocd2",
-            "HKVariantsPhrases.ocd2",
             "HKVariants.ocd2",
-            "TWVariantsPhrases.ocd2",
             "TWVariants.ocd2",
         ]
         for resource in requiredOpenCCResources {

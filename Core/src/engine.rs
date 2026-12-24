@@ -148,7 +148,7 @@ impl Engine {
 
     fn replace_config(&self, mut cfg: Config) {
         let mut old = self.config.write().unwrap();
-        if cfg.base_url == old.base_url {
+        if cfg.base_url == old.base_url && cfg.api_format == old.api_format {
             cfg.api_key = old.api_key.clone();
         }
         *old = Arc::new(cfg);

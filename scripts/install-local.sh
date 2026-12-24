@@ -16,10 +16,21 @@ fi
 
 "$project_dir/scripts/build-app.sh" release
 mkdir -p "$destination_dir"
+# Replace the whole bundle so upgrades cannot inherit obsolete ARM-only dylibs.
+work=$(mktemp -d "$project_dir/.build/local-install.XXXXXX")
+ditto "$project_dir/.build/Retongue.app" "$work/Retongue.app"
+codesign --verify --deep --strict "$work/Retongue.app"
 pkill -u "$UID" -x RetongueIME >/dev/null 2>&1 || true
-ditto "$project_dir/.build/Retongue.app" "$destination_bundle"
+if [[ -d "$destination_bundle" ]]; then
+  mv "$destination_bundle" "$work/previous"
+fi
+if ! mv "$work/Retongue.app" "$destination_bundle"; then
+  if [[ -d "$work/previous" ]]; then mv "$work/previous" "$destination_bundle"; fi
+  exit 1
+fi
 codesign --verify --deep --strict "$destination_bundle"
 binary="$destination_bundle/Contents/MacOS/RetongueIME"
+"$binary" --prepare-dictionaries
 lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 if [[ -x "$lsregister" ]]; then
   "$lsregister" -f "$destination_bundle"

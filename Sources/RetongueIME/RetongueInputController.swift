@@ -48,6 +48,7 @@ final class RetongueInputController: IMKInputController {
         }
         menu.addItem(.separator())
         item("Retongue 设置…", action: #selector(openSettings(_:)))
+        item("使用引导…", action: #selector(openGuide(_:)))
         return menu
     }
 
@@ -97,6 +98,11 @@ final class RetongueInputController: IMKInputController {
         }
     }
 
+    @objc private func openGuide(_ sender: Any?) {
+        commitComposition(activeClient)
+        SettingsWindow.shared.show(guide: true)
+    }
+
     @objc func openSettings(_ sender: Any?) {
         commitComposition(activeClient)
         SettingsWindow.shared.show()
@@ -105,6 +111,7 @@ final class RetongueInputController: IMKInputController {
     override func activateServer(_ sender: Any!) {
         activeClient = sender as? any IMKTextInput
         active = true
+        RetongueApplicationDelegate.presentSetupIfNeeded()
         if IsSecureEventInputEnabled() { discard(); return }
         syncDirection()
     }
@@ -203,7 +210,7 @@ final class RetongueInputController: IMKInputController {
         case .translate:
             translate()
         case .cycle(let direction):
-            if input.pair.localScript { return true }
+            if input.pair.localScript || session?.currentRoute == .apple { return true }
             if let pair = session?.cached(direction) {
                 let id = input.begin()
                 input.receive(pair, final: true, revision: id)
@@ -231,8 +238,8 @@ final class RetongueInputController: IMKInputController {
             render()
             return
         }
-        guard let session, service.hasKey else {
-            input.fail("请先在菜单里填写 API key", revision: revision)
+        guard let session else {
+            input.fail("无法启动翻译服务", revision: revision)
             render()
             return
         }
@@ -244,7 +251,11 @@ final class RetongueInputController: IMKInputController {
         render()
         guard input.state.revision == revision else { return }
         if IsSecureEventInputEnabled() { discard(); return }
-        session.start(text: input.state.original, reading: input.state.reading, alternative: alternative) {
+        session.translate(text: input.state.original, reading: input.state.reading, alternative: alternative,
+                         onRoute: { [weak self] _ in
+            guard let self, self.input?.state.revision == revision else { return }
+            self.render()
+        }) {
             [weak self] text, final, error in
             guard let self, let input = self.input, input.state.revision == revision,
                   self.activeClient != nil else { return }
@@ -268,8 +279,15 @@ final class RetongueInputController: IMKInputController {
         if marked.isEmpty { panelController.hide(owner: self); return }
         captureCaretAnchor(client: client)
         guard let anchor = lastValidAnchor else { panelController.hide(owner: self); return }
+        let notice: String?
+        switch session?.currentRoute {
+        case .cloud(fallback: true): notice = "本地不支持，已切至 " + service.cloudName
+        case .apple: notice = "Apple 本地"
+        default: notice = nil
+        }
         panelController.update(owner: self, state: state, snapshot: input.snapshot,
-                               anchor: anchor, windowLevel: client.windowLevel(), pair: input.pair)
+                               anchor: anchor, windowLevel: client.windowLevel(), pair: input.pair,
+                               notice: notice)
     }
 
     private func captureCaretAnchor(client: (any IMKTextInput)?) {

@@ -2,18 +2,7 @@ import CDsime
 import RetongueCore
 import Foundation
 import Security
-
-struct ServiceSettings: Codable, Equatable {
-    static let deepSeek = "https://api.deepseek.com/v1"
-    var base_url = deepSeek
-    var model = "deepseek-flash"
-
-    init(address: String = deepSeek, model: String = "deepseek-flash") {
-        base_url = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        while base_url.last == "/" { base_url.removeLast() }
-        self.model = model.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-}
+import Carbon
 
 enum Credentials {
     // Bind credentials to the exact configured service, including its path.
@@ -65,12 +54,21 @@ final class TranslationService {
     private var activeKey = ""
     private var initialRead: Task<String?, Never>?
     var hasKey: Bool { !activeKey.isEmpty }
-    private var version = 0
+    private static let localPreference = "Retongue.preferAppleTranslation"
+    private(set) var prefersApple = false
+    private(set) var version = 0
+    let local: LocalTranslation
+    var cloudName: String {
+        let provider = ServiceDraft(config: settings).provider
+        return provider == .custom ? (URL(string: settings.base_url)?.host ?? "自定义服务") : provider.rawValue
+    }
     private var engine: OpaquePointer?
     var debounce: UInt32 { ds_engine_debounce_ms(engine) }
 
-    init(persist: Bool = false) {
+    init(persist: Bool = false, local: LocalTranslation = .system) {
+        self.local = local
         if persist {
+            prefersApple = UserDefaults.standard.bool(forKey: Self.localPreference)
             direction = .load()
             let path = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
                 .appendingPathComponent("Retongue/config.json")
@@ -86,16 +84,10 @@ final class TranslationService {
         if persist {
             // Keep the active profile available when upgrading a single-service installation.
             settings.remember()
-            let address = settings.base_url
-            let generation = version
+            let address = settings.credentialID
             let read = Task.detached { Credentials.load(address) }
             initialRead = read
-            Task { [weak self] in
-                let key = await read.value
-                guard let self, self.version == generation else { return }
-                self.initialRead = nil
-                if let key { self.setKey(key) }
-            }
+            Task { [weak self] in await self?.finishKeyRead() }
         }
     }
 
@@ -105,9 +97,35 @@ final class TranslationService {
         activeKey = ds_engine_set_api_key(engine, key) == DS_OK ? key : ""
     }
 
+    func finishKeyRead() async {
+        guard let read = initialRead else { return }
+        let key = await read.value
+        guard initialRead == read else { return }
+        initialRead = nil
+        if let key { setKey(key) }
+    }
+
+    func route(for pair: LanguagePair) async -> TranslationRoute {
+        if pair.canUseWithoutKey { return .builtIn }
+        await finishKeyRead()
+        guard prefersApple else { return hasKey ? .cloud(fallback: false) : .needsService }
+        return .resolve(local: await local.status(pair), hasKey: hasKey)
+    }
+
+    func chooseLocal(pair: LanguagePair, save: Bool = true) {
+        version += 1
+        direction = pair
+        prefersApple = true
+        if save {
+            UserDefaults.standard.set(true, forKey: Self.localPreference)
+            direction.save()
+            NotificationCenter.default.post(name: Self.changed, object: self)
+        }
+    }
+
     func savedKey(for address: String) async -> String? {
         guard !address.isEmpty else { return nil }
-        if address == settings.base_url {
+        if address == settings.credentialID {
             if hasKey { return activeKey }
             if let initialRead { return await initialRead.value }
         }
@@ -123,7 +141,9 @@ final class TranslationService {
 
     func apply(_ config: ServiceSettings, key: String, save: Bool, pair: LanguagePair? = nil) -> String? {
         let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty, !key.contains("\0") else { return "请填写当前服务的 API key" }
+        guard !key.isEmpty else { return "请填写当前服务的 API key" }
+        guard key.utf8.allSatisfy({ (33...126).contains($0) }) else { return "请检查 API key 是否含有空格或换行" }
+        guard !config.model.isEmpty else { return "请选择模型，或在「其他模型…」中填写 ID" }
         if [key, activeKey].contains(where: { secret in
             !secret.isEmpty && (config.model == secret || (secret.count >= 8 &&
                 (config.model.contains(secret) || config.base_url.contains(secret))))
@@ -136,15 +156,17 @@ final class TranslationService {
         guard ds_engine_set_config_json(check, json) == DS_OK else {
             return "请输入有效的 HTTPS 服务地址和模型名称"
         }
-        if save && (config.base_url != settings.base_url || activeKey != key)
-            && !Credentials.store(key, for: config.base_url) { return "无法写入钥匙串，请检查访问权限" }
+        if save && (config.credentialID != settings.credentialID || activeKey != key)
+            && !Credentials.store(key, for: config.credentialID) { return "无法写入钥匙串，请检查访问权限" }
         guard ds_engine_set_config_json(engine, json) == DS_OK else { return "无法写入配置" }
         version += 1
         initialRead = nil
+        prefersApple = false
         settings = config
         setKey(key)
         if let pair { direction = pair }
         if save {
+            UserDefaults.standard.set(false, forKey: Self.localPreference)
             config.remember()
             direction.save()
             NotificationCenter.default.post(name: Self.changed, object: self)
@@ -152,9 +174,9 @@ final class TranslationService {
         return nil
     }
 
-    func session() -> TranslationSession? {
+    func session() -> RetongueTranslationSession? {
         guard let engine, let handle = ds_session_new(engine) else { return nil }
-        return TranslationSession(handle: handle, owner: self)
+        return RetongueTranslationSession(handle: handle, owner: self)
     }
 }
 
@@ -174,10 +196,13 @@ private let streamCallback: DsStreamCallback = { raw, id, status, last, pointer 
 }
 
 @MainActor
-final class TranslationSession {
+final class RetongueTranslationSession {
     private let handle: OpaquePointer
     private let owner: TranslationService
     private var active: UInt64 = 0
+    private var pending: Task<Void, Never>?
+    private var pair = LanguagePair()
+    private(set) var currentRoute: TranslationRoute?
 
     fileprivate init(handle: OpaquePointer, owner: TranslationService) {
         self.handle = handle
@@ -185,21 +210,71 @@ final class TranslationSession {
         _ = setLanguages(owner.direction)
     }
 
-    deinit { ds_session_free(handle) }
+    deinit { pending?.cancel(); ds_session_free(handle) }
 
     func setLanguages(_ pair: LanguagePair) -> Bool {
+        pending?.cancel()
+        currentRoute = nil
         active = 0
-        return ds_session_set_languages(handle, pair.source.rawValue, pair.target.rawValue) == DS_OK
+        guard ds_session_set_languages(handle, pair.source.rawValue, pair.target.rawValue) == DS_OK else { return false }
+        self.pair = pair
+        return true
     }
 
     func reset() {
+        pending?.cancel()
+        pending = nil
+        currentRoute = nil
         active = 0
         ds_session_reset(handle)
     }
 
     func cached(_ direction: Int32) -> String? {
+        guard case .cloud = currentRoute else { return nil }
         let result = takeString(ds_session_candidate_cached(handle, direction))
         return result.isEmpty ? nil : result
+    }
+
+    /// Only explicit cloud configuration or an unsupported local direction can go online.
+    /// Missing packages, cancellation and runtime failures never retry on the network.
+    func translate(text: String, reading: String, alternative: Bool = false,
+                   onRoute: @escaping @MainActor (TranslationRoute) -> Void = { _ in },
+                   deliver: @escaping @MainActor (String, Bool, Bool) -> Void) {
+        pending?.cancel()
+        let generation = owner.version
+        active = 0
+        pending = Task { [weak self, owner, pair] in
+            guard !Task.isCancelled, !IsSecureEventInputEnabled() else { return }
+            let route = await owner.route(for: pair)
+            guard let self, !Task.isCancelled, generation == owner.version, !IsSecureEventInputEnabled() else { return }
+            self.currentRoute = route
+            onRoute(route)
+            guard !Task.isCancelled, generation == owner.version, !IsSecureEventInputEnabled() else { return }
+            switch route {
+            case .needsService:
+                deliver(TranslationRoute.setupHint, true, true)
+            case .builtIn:
+                deliver(text + "\n" + (pair.convertScript(text) ?? text), true, false)
+            case .unavailable(let state):
+                deliver(state.hint, true, true)
+            case .cloud:
+                self.start(text: text, reading: reading, alternative: alternative, deliver: deliver)
+            case .apple:
+                do {
+                    let value = try await owner.local.translate(text, pair)
+                    guard !Task.isCancelled, generation == owner.version, !IsSecureEventInputEnabled() else { return }
+                    let line = value.split(whereSeparator: \.isNewline).joined(separator: " ")
+                    guard !line.trimmingCharacters(in: .whitespaces).isEmpty else {
+                        deliver("本地翻译没有返回译文", true, true)
+                        return
+                    }
+                    deliver(text + "\n" + line, true, false)
+                } catch {
+                    guard !Task.isCancelled, generation == owner.version, !IsSecureEventInputEnabled() else { return }
+                    deliver("本地翻译失败，请检查语言包或更换服务商", true, true)
+                }
+            }
+        }
     }
 
     func start(text: String, reading: String, alternative: Bool = false,

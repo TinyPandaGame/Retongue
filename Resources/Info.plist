@@ -8,6 +8,8 @@
     <string>Retongue 中文</string>
     <key>CFBundleExecutable</key>
     <string>RetongueIME</string>
+    <key>CFBundleIconFile</key>
+    <string>Retongue.icns</string>
     <key>CFBundleIdentifier</key>
     <string>com.tinypanda.inputmethod.Retongue</string>
     <key>CFBundleInfoDictionaryVersion</key>
@@ -17,9 +19,9 @@
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.2.2</string>
+    <string>0.0.1</string>
     <key>CFBundleVersion</key>
-    <string>10</string>
+    <string>15</string>
     <key>InputMethodConnectionName</key>
     <string>com.tinypanda.inputmethod.Retongue_Connection</string>
     <key>InputMethodServerControllerClass</key>
@@ -33,7 +35,7 @@
     <key>LSUIElement</key>
     <true/>
     <key>LSMinimumSystemVersion</key>
-    <string>26.0</string>
+    <string>13.0</string>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>TICapsLockLanguageSwitchCapable</key>
