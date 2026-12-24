@@ -153,23 +153,23 @@ class Guide:
         return x + width
 
     def typing(self):
-        self.page(2, "在光标处试译一句",
-                  "在「服务商」菜单中选 Apple 本地翻译或已配置的云端服务。选「简体中文 → 英文」，打开备忘录试打。")
+        self.page(2, "试试中英混输",
+                  "选择「简体中文 → 英文」，打开备忘录试打。常用英文和缩写可以直接夹在拼音里，前后都不用加空格。")
         self.box(LEFT, 180, RIGHT - LEFT, 100, 14, LIGHT)
-        for x, label, caption, font in [
-            (169, "nihao", "输入拼音，按空格选字", "Latin"),
-            (420, "你好", "停顿约半秒，开始翻译", "Heading"),
-            (671, "Hello!", "译文完整出现后，按回车上屏", "Latin"),
+        for x, label, caption, font, size in [
+            (167, "wozaiyongGitHubxiedaima", "一口气打完，不用切换输入法", "Latin", 17),
+            (416, "我在用GitHub写代码", "按回车翻译整句", "Heading", 20),
+            (665, "I’m using GitHub to write code.", "译文完整出现后，再按回车上屏", "Latin", 15.5),
         ]:
-            end = self.text(x, 226, label, 29, font, INK, center=True)
-            self.line((end + 4, 201), (end + 4, 230), AMBER, 2)
-            self.text(x, 260, caption, 14, "Body", BODY, center=True)
-        self.arrow(277, 228, 34, AMBER)
-        self.arrow(528, 228, 34, AMBER)
-        self.text(LEFT, 306, "等待云端翻译时，光标旁的小圆圈会转动。第一段译文出现后，圆圈就会消失。", 14, "Body", AMBER)
+            end = self.text(x, 223, label, size, font, INK, center=True)
+            self.line((end + 3, 207), (end + 3, 227), AMBER, 1.5)
+            self.text(x, 255, caption, 14, "Body", BODY, center=True)
+        self.arrow(289, 217, 22, AMBER)
+        self.arrow(524, 217, 20, AMBER)
+        self.text(LEFT, 306, "纯中文输入 nihao，按空格选「你好」，停顿约半秒自动翻译。光标旁的小圆圈会在首段云端译文出现时消失。", 14, "Body", AMBER)
 
         self.text(LEFT, 345, "选字与确认", 19, "Heading", INK)
-        self.text(442, 345, "中英混输", 19, "Heading", INK)
+        self.text(442, 345, "怎样保留英文原词？", 19, "Heading", INK)
         self.line((420, 328), (420, 554))
         for i, (keys, explanation) in enumerate([
             (("↑", "↓"), "移动高亮，按空格或候选序号选字。"),
@@ -189,18 +189,14 @@ class Guide:
         self.text(LEFT, 532, "纯中文选字后，按空格可立即翻译，译完再按可上屏。", 13, "Body", MUTED)
         self.text(LEFT, 553, "纯英文输入时空格分词。切换应用会确认光标处的文字。", 13, "Body", MUTED)
 
-        self.text(442, 377, "试打「我在用GitHub写代码」，混输无需快捷键。")
-        for y, spelling, key, detail in [
-            (408, "wozaiyong", "空格", "用拼音选出「我在用」。"),
-            (439, "GitHub", "空格", "直接打英文，按空格确认。"),
-            (470, "xiedaima", "回车", "继续打拼音，按回车翻译整句。"),
-        ]:
-            self.text(442, y, spelling, 14, "Latin", AMBER)
-            self.key(532, y, key)
-            self.text(589, y, detail, 13)
-        self.text(442, 501, "译文完整出现后，再按回车上屏。")
-        self.key(442, 531, "0")
-        self.text(478, 531, "遇到 you 这样和拼音重合的词，单按 0 保留英文。", 13)
+        self.lines(442, 375, "遇到自定义词，或英文和拼音写法相同时，",
+                   "先按空格选好中文，再输入英文。从第一个字母起，",
+                   "候选栏末尾就会显示 Tab 和英文原词。")
+        self.key(442, 454, "Tab")
+        self.text(493, 454, "按 Tab 或用鼠标点选原词，再接着打拼音。", 13)
+        self.lines(442, 484, "输入 you，按空格选「有」，按 Tab 选英文 you。",
+                   "中文候选高亮时，也可以按 0 保留英文。")
+        self.text(442, 532, "选好英文后，停顿不会自动翻译。写完再按回车。", 13, "Heading", AMBER)
         self.text(442, 553, "简体和繁体用拼音，粤语用粤拼。可在输入法菜单选语言。", 13, "Body", MUTED)
 
         self.line((LEFT, 570), (RIGHT, 570))

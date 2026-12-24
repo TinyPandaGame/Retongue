@@ -59,16 +59,36 @@ public final class InlineInput {
         if let commit = result.commit, !commit.isEmpty {
             state.select(commit, reading: raw, preedit: before)
         }
-        let spelling = engine.rawInput
-        let hasSpelling = spelling.count >= 2 && spelling.utf8.allSatisfy { (97...122).contains($0) }
-            && result.preedit.utf8.allSatisfy { $0 < 128 }
-        let prefer = hasSpelling && ((97...122).contains(key) || key == RimeKey.backspace)
+        let pending = engine.rawInput
+        // Rime can show an already selected Han prefix followed by the next
+        // reading (你hao). Leave that prefix out of the literal candidate.
+        let selected = Self.selectedPrefix(in: result.preedit)
+        let spelling: String
+        if selected.isEmpty {
+            spelling = pending
+        } else {
+            let remaining = result.preedit.dropFirst(selected.count).filter { !$0.isWhitespace && $0 != "'" }
+            spelling = String(pending.suffix(remaining.count))
+        }
+        let hasSpelling = !spelling.isEmpty && spelling.utf8.allSatisfy { (97...122).contains($0) }
+        let prefer = hasSpelling && selected.isEmpty && ((97...122).contains(key) || key == RimeKey.backspace)
             && EnglishSpelling.preferred(spelling, preedit: result.preedit)
         snapshot = result.preedit.isEmpty ? nil : RimeSnapshot(
             consumed: result.consumed, preedit: result.preedit, candidates: result.candidates,
             highlightedIndex: result.highlightedIndex, commit: result.commit,
             spelling: hasSpelling ? spelling : nil, prefersSpelling: prefer)
         if result.commit == nil || snapshot != nil { state.compose(prefer ? spelling : result.preedit) }
+    }
+
+    private static func selectedPrefix(in preedit: String) -> Substring {
+        preedit.prefix { $0.unicodeScalars.first?.properties.isIdeographic == true }
+    }
+
+    private func keepSelectedPrefix() {
+        guard let snapshot, let spelling = snapshot.spelling else { return }
+        let prefix = Self.selectedPrefix(in: snapshot.preedit)
+        guard !prefix.isEmpty else { return }
+        state.select(String(prefix), reading: String(engine.rawInput.dropLast(spelling.count)))
     }
 
     // Explicit casing or a technical identifier is unambiguous. Keep the word
@@ -82,10 +102,36 @@ public final class InlineInput {
     }
 
     private func acceptSpelling(_ spelling: String) {
+        keepSelectedPrefix()
         engine.clear()
         snapshot = nil
         let needsSpace = state.original.last.map { $0.isASCII && ($0.isLetter || $0.isNumber) } ?? false
         state.select((needsSpace ? " " : "") + spelling, reading: "")
+    }
+
+    /// Split only unselected, contiguous letters. Nothing is sent to the
+    /// host or the translator until the complete composition is confirmed.
+    private func joinLanguages(_ prefix: String, letter: String) -> Bool {
+        guard pair.source == .simplified || pair.source == .traditional,
+              state.preedit.utf8.allSatisfy({ $0 < 128 }) else { return false }
+        if letter.first?.isUppercase == true, snapshot?.prefersSpelling == false,
+           snapshot?.candidates.isEmpty == false, Pinyin.matches(prefix) {
+            resolve()
+            literal(letter)
+            return true
+        }
+        guard let boundary = EnglishSpelling.boundary(in: prefix + letter) else { return false }
+        switch boundary {
+        case let .startEnglish(reading, word):
+            engine.clear()
+            for byte in reading.utf8 { rime(Int32(byte)) }
+            resolve()
+            literal(word)
+        case let .resumePinyin(word, reading):
+            acceptSpelling(word)
+            for byte in reading.utf8 { rime(Int32(byte)) }
+        }
+        return true
     }
 
     private func resolve() {
@@ -133,6 +179,11 @@ public final class InlineInput {
     private func composeKey(_ code: Int32, shift: Bool) -> Effect {
         let choosing = state.phase == .choosing
         let idle = state.phase == .idle
+        if code == RimeKey.tab {
+            guard !shift, choosing, let spelling = snapshot?.spelling else { return .pass }
+            acceptSpelling(spelling)
+            return .render
+        }
         if choosing, let snapshot, let spelling = snapshot.spelling {
             if code == 48 && !snapshot.prefersSpelling {
                 acceptSpelling(spelling)
@@ -200,12 +251,18 @@ public final class InlineInput {
         case 97...122, 65...90:
             guard !state.full else { return .render }
             let upper = shift || (65...90).contains(code)
+            let scalar = shift && (97...122).contains(code) ? code - 32 : code
+            let letter = String(UnicodeScalar(UInt32(scalar))!)
+            if choosing, let prefix = snapshot?.spelling, prefix.utf8.count >= 2,
+               state.original.unicodeScalars.count + prefix.utf8.count < 280,
+               joinLanguages(prefix, letter: letter) { return .render }
             if upper || (snapshot?.prefersSpelling == true && snapshot?.candidates.isEmpty == true) {
-                if upper && state.preedit.utf8.contains(where: { $0 >= 128 }) { resolve() }
                 let prefix = snapshot?.spelling ?? engine.rawInput
-                guard state.original.unicodeScalars.count + prefix.utf8.count < 280 else { return .render }
-                let scalar = shift && (97...122).contains(code) ? code - 32 : code
-                literal(prefix + String(UnicodeScalar(UInt32(scalar))!))
+                let selected = Self.selectedPrefix(in: state.preedit)
+                guard state.original.unicodeScalars.count + selected.unicodeScalars.count + prefix.utf8.count < 280
+                else { return .render }
+                if upper { keepSelectedPrefix() }
+                literal(prefix + letter)
             } else {
                 rime(code)
             }

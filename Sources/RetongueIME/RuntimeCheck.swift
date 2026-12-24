@@ -21,6 +21,25 @@ enum RuntimeCheck {
               mixed.state.reading == "wozaiyong xiedaima", mixed.key(RimeKey.return) == .translate,
               mixed.finish(original: true) == "我在用GitHub写代码", mixed.finish() == nil
         else { throw Failure.badCandidate }
+        for code in "wozaiyongGitHubxiedaima".utf8 {
+            guard mixed.key(Int32(code)) == .render, mixed.state.phase == .choosing else {
+                throw Failure.badCandidate
+            }
+        }
+        guard mixed.key(RimeKey.return) == .translate,
+              mixed.state.reading == "wozaiyong xiedaima",
+              mixed.finish(original: true) == "我在用GitHub写代码" else { throw Failure.badCandidate }
+        for code in "nihao you".utf8 {
+            guard mixed.key(Int32(code)) == .render else { throw Failure.badCandidate }
+        }
+        guard mixed.snapshot?.spelling == "you", mixed.key(RimeKey.tab) == .render,
+              mixed.state.phase == .paused, mixed.state.original == "你好you" else { throw Failure.badCandidate }
+        for code in "ceshi ".utf8 {
+            guard mixed.key(Int32(code)) == .render else { throw Failure.badCandidate }
+        }
+        guard mixed.state.phase == .paused, mixed.state.reading == "nihao ceshi",
+              mixed.key(RimeKey.return) == .translate,
+              mixed.finish(original: true) == "你好you测试" else { throw Failure.badCandidate }
         let service = TranslationService()
         guard let session = service.session() else { throw Failure.missingRuntime }
         guard SettingsProvider(service: service) == .unconfigured,

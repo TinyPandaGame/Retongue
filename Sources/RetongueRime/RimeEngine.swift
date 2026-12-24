@@ -3,6 +3,7 @@ import RetongueRimeBridge
 
 public enum RimeKey {
     public static let backspace: Int32 = 0xff08
+    public static let tab: Int32 = 0xff09
     public static let `return`: Int32 = 0xff0d
     public static let escape: Int32 = 0xff1b
     public static let home: Int32 = 0xff50

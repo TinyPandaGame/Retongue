@@ -146,7 +146,7 @@ final class PreviewPanelTests: XCTestCase {
                 highlightedIndex: 0, commit: nil, spelling: "you")
             let row = try XCTUnwrap(PreviewRow(state, snapshot: options, maxWidth: 390, dark: dark))
             XCTAssertTrue(row.items[0].selected)
-            XCTAssertTrue(row.items[5].text.string.hasPrefix("0"))
+            XCTAssertTrue(row.items[5].text.string.hasPrefix("Tab"))
             XCTAssertTrue(row.items[5].text.string.hasSuffix("you"))
             XCTAssertLessThanOrEqual(row.bounds.width, 390)
             state.select("你好", reading: "nihao")
@@ -156,6 +156,58 @@ final class PreviewPanelTests: XCTestCase {
             XCTAssertTrue(hint.items.last?.text.string.contains("回车翻译整句") == true)
             XCTAssertNil(hint.spinnerFrame)
         }
+    }
+
+    func testEnglishCandidateHasSpaceInNarrowRows() throws {
+        for width: CGFloat in [280, 320, 390, 780] {
+            for spelling in ["x", "TinyBox", "iPhone10", String(repeating: "Ab", count: 100)] {
+                var state = InlineComposition()
+                state.compose(spelling)
+                let snapshot = RimeSnapshot(consumed: true, preedit: spelling,
+                    candidates: (0..<5).map { _ in RimeCandidate(text: "特别长的候选词", comment: nil) },
+                    highlightedIndex: 0, commit: nil, spelling: spelling, prefersSpelling: true)
+                let row = try XCTUnwrap(PreviewRow(state, snapshot: snapshot, maxWidth: width, dark: false))
+                let last = try XCTUnwrap(row.items.last)
+                XCTAssertLessThanOrEqual(row.bounds.width, width)
+                XCTAssertTrue(last.selected)
+                XCTAssertTrue(last.text.string.hasPrefix("Tab"))
+                XCTAssertTrue(last.text.string.contains(String(spelling.prefix(min(spelling.count, 8)))))
+                XCTAssertEqual(row.items.count, 6)
+                for item in row.items.prefix(5) {
+                    XCTAssertTrue(item.text.string.contains("特别"))
+                    XCTAssertTrue(row.bounds.contains(item.frame))
+                }
+            }
+        }
+    }
+
+    func testClickingWordUsesSameKeyAsKeyboardAndIgnoresGaps() throws {
+        let (panel, view) = previewPanel()
+        var state = InlineComposition()
+        state.compose("you")
+        let options = RimeSnapshot(consumed: true, preedit: "you",
+            candidates: ["有", "又", "由", "游", "右"].map { RimeCandidate(text: $0, comment: nil) },
+            highlightedIndex: 0, commit: nil, spelling: "you")
+        let row = try XCTUnwrap(PreviewRow(state, snapshot: options, maxWidth: 280, dark: false))
+        panel.setContentSize(row.bounds.size)
+        view.row = row
+        var keys: [Int32] = []
+        view.choose = { keys.append($0) }
+        func click(_ point: CGPoint) throws {
+            let click = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown,
+                location: view.convert(point, to: nil), modifierFlags: [], timestamp: 0,
+                windowNumber: panel.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+            view.mouseDown(with: click)
+        }
+        for item in row.items {
+            try click(CGPoint(x: item.frame.midX, y: item.frame.midY))
+            try click(CGPoint(x: item.frame.minX - 1, y: item.frame.midY))
+        }
+        XCTAssertEqual(keys, [49, 50, 51, 52, 53, RimeKey.tab])
+        XCTAssertFalse(view.acceptsFirstResponder)
+        view.row = nil
+        try click(CGPoint(x: 10, y: 12))
+        XCTAssertEqual(keys.count, 6)
     }
 
     func testIdleAndWaitingDoNotShowSourceOrPanel() async {

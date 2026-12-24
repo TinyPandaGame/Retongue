@@ -183,13 +183,17 @@ final class RetongueInputController: IMKInputController {
             return false
         }
 
-        let previous = input.state.revision
         let actual = event.characters?.unicodeScalars.first
         let printable = (32...126).contains(key.keyCode) && actual?.isASCII == true
         let code = printable ? actual.map { Int32($0.value) } ?? key.keyCode : key.keyCode
-        switch input.key(code, shift: !printable && flags.contains(.shift)) {
+        return dispatchKey(code, shift: !printable && flags.contains(.shift), input: input, client: client)
+    }
+
+    private func dispatchKey(_ code: Int32, shift: Bool, input: InlineInput, client: any IMKTextInput) -> Bool {
+        let previous = input.state.revision
+        switch input.key(code, shift: shift) {
         case .pass:
-            if !displayed.isEmpty { commitComposition(sender) }
+            if !displayed.isEmpty { commitComposition(client) }
             return false
         case .commit(let text):
             end(text, in: client)
@@ -285,9 +289,16 @@ final class RetongueInputController: IMKInputController {
         case .apple: notice = "Apple 本地"
         default: notice = nil
         }
+        let revision = state.revision
         panelController.update(owner: self, state: state, snapshot: input.snapshot,
                                anchor: anchor, windowLevel: client.windowLevel(), pair: input.pair,
-                               notice: notice)
+                               notice: notice) { [weak self] code in
+            guard let self, self.active, let client = self.activeClient, let input = self.input,
+                  input.state.revision == revision, input.state.phase == .choosing,
+                  input.pair == self.service.direction else { return }
+            if IsSecureEventInputEnabled() || SettingsWindow.shared.isEditing { self.discard(); return }
+            _ = self.dispatchKey(code, shift: false, input: input, client: client)
+        }
     }
 
     private func captureCaretAnchor(client: (any IMKTextInput)?) {
@@ -332,6 +343,7 @@ final class RetongueInputController: IMKInputController {
         let specialKey: Int32?
         switch event.keyCode {
         case 36, 76: specialKey = RimeKey.return
+        case 48: specialKey = RimeKey.tab
         case 51: specialKey = RimeKey.backspace
         case 53: specialKey = RimeKey.escape
         case 115: specialKey = RimeKey.home

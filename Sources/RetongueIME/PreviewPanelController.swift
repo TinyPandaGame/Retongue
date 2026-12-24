@@ -6,12 +6,30 @@ import RetongueRime
 @MainActor
 final class PreviewPanelView: NSView {
     private var spinner: NSProgressIndicator?
+    var choose: ((Int32) -> Void)?
 
     var row: PreviewRow? {
         didSet {
             updateSpinner()
+            window?.invalidateCursorRects(for: self)
             needsDisplay = true
         }
+    }
+
+    override var acceptsFirstResponder: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { row?.choosing == true }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        for item in row?.items ?? [] where item.key != nil {
+            addCursorRect(item.frame, cursor: .pointingHand)
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        guard let key = row?.items.first(where: { $0.frame.contains(point) })?.key else { return }
+        choose?(key)
     }
 
     override func viewDidMoveToWindow() {
@@ -66,7 +84,7 @@ final class PreviewPanelView: NSView {
             if item.selected {
                 (row.choosing ? colors.accent : colors.badge).setFill()
                 NSBezierPath(roundedRect: frame, xRadius: 7, yRadius: 7).fill()
-            } else if row.choosing, i > 0, !row.items[i - 1].selected {
+            } else if row.choosing, i > 0, row.items[i - 1].frame.minY == frame.minY, !row.items[i - 1].selected {
                 colors.divider.setFill()
                 NSRect(x: frame.minX - 2, y: frame.midY - 8, width: 1, height: 16).fill()
             }
@@ -94,13 +112,15 @@ final class PreviewPanelController {
         panel.hasShadow = true
         panel.hidesOnDeactivate = false
         panel.isFloatingPanel = true
+        panel.becomesKeyOnlyIfNeeded = true
         panel.ignoresMouseEvents = true
         panel.animationBehavior = .none
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
     }
 
     func update(owner: AnyObject, state: InlineComposition, snapshot: RimeSnapshot?,
-                anchor: NSRect, windowLevel: CGWindowLevel, pair: LanguagePair, notice: String? = nil) {
+                anchor: NSRect, windowLevel: CGWindowLevel, pair: LanguagePair, notice: String? = nil,
+                choose: @escaping (Int32) -> Void) {
         let screen = NSScreen.screens.first { $0.frame.intersects(anchor) } ?? NSScreen.main
         guard let frame = screen?.visibleFrame else { hide(owner: owner); return }
         let dark = surface.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
@@ -113,6 +133,8 @@ final class PreviewPanelController {
         let size = row.bounds.size
         let origin = UnifiedPanelLayout.origin(anchor: anchor, panelSize: size, visibleFrame: frame)
         panel.level = NSWindow.Level(rawValue: max(NSWindow.Level.popUpMenu.rawValue, Int(windowLevel) + 1))
+        panel.ignoresMouseEvents = !row.choosing
+        surface.choose = row.choosing ? choose : nil
         surface.row = row
         panel.setFrame(NSRect(origin: origin, size: size), display: true)
         if !panel.isVisible { panel.orderFrontRegardless() }
@@ -121,6 +143,7 @@ final class PreviewPanelController {
     func hide(owner: AnyObject) {
         guard activeOwner == ObjectIdentifier(owner) else { return }
         panel.orderOut(nil)
+        surface.choose = nil
         surface.row = nil
         activeOwner = nil
     }

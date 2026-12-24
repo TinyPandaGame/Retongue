@@ -10,6 +10,7 @@ struct PreviewRow {
         let text: NSAttributedString
         let frame: NSRect
         let selected: Bool
+        let key: Int32?
     }
 
     struct Palette {
@@ -50,43 +51,66 @@ struct PreviewRow {
         let width = min(maxWidth, 780)
         var entries: [Item] = []
         var x: CGFloat = 7
+        var y: CGFloat = 7
 
-        func add(_ text: NSAttributedString, selected: Bool, inset: CGFloat, gap: CGFloat) {
-            let frame = NSRect(x: x, y: 7, width: ceil(text.size().width) + 2 * inset, height: 30)
-            entries.append(Item(text: text, frame: frame, selected: selected))
+        func add(_ text: NSAttributedString, selected: Bool, inset: CGFloat, gap: CGFloat, key: Int32? = nil) {
+            let frame = NSRect(x: x, y: y, width: ceil(text.size().width) + 2 * inset, height: 30)
+            entries.append(Item(text: text, frame: frame, selected: selected, key: key))
             x = frame.maxX + gap
         }
 
         if choosing {
             spinnerFrame = nil
-            // Short candidates keep their natural width. Divide only the space
-            // left over among long candidates, including the last one on the page.
             let titles = candidates.map { Self.label($0.text, size: 16, color: colors.text, weight: .medium) }
             let digits = candidates.indices.map { i in
-                let key = i == spellingIndex ? (snapshot?.prefersSpelling == true ? "英" : "0") : String(i + 1)
+                let key = i == spellingIndex ? "Tab" : String(i + 1)
                 return Self.label(key + "\u{2002}", size: 13,
                            color: i == highlighted ? colors.onAccent : colors.secondary,
                            weight: .semibold)
             }
-            let count = CGFloat(titles.count)
-            let budget = width - 14 - 4 * (count - 1) - 18 * count
-                - digits.reduce(0) { $0 + ceil($1.size().width) }
-            var remaining = budget
-            var cap: CGFloat = 0
-            for (index, natural) in titles.map({ ceil($0.size().width) }).sorted().enumerated() {
-                cap = floor(remaining / (count - CGFloat(index)))
-                if natural >= cap { break }
-                remaining -= natural
-            }
-            for i in titles.indices {
-                let selected = i == highlighted
-                let label = NSMutableAttributedString(attributedString: digits[i])
-                label.append(Self.fit(titles[i], width: cap, focus: nil))
-                if selected {
-                    label.addAttribute(.foregroundColor, value: colors.onAccent,
-                                       range: NSRange(location: 0, length: label.length))
+            // Keep the original spelling readable even with five long candidates.
+            // Wrap it below the numbered choices on narrow screens.
+            let natural = titles.map { ceil($0.size().width) }
+            let overhead = digits.map { 18 + ceil($0.size().width) }
+            // A long Chinese choice needs at least two glyphs and an ellipsis.
+            var limits = candidates.indices.map { min(natural[$0], $0 == spellingIndex ? 128 : 50) }
+            var lines: [Range<Int>] = []
+            var start = 0
+            var free = width - 14
+            for i in candidates.indices {
+                let minimum = overhead[i] + limits[i]
+                if i > start && minimum > free {
+                    lines.append(start..<i)
+                    start = i
+                    free = width - 14
                 }
-                add(label, selected: selected, inset: 9, gap: 4)
+                free -= minimum + 4
+            }
+            lines.append(start..<titles.count)
+            for (line, indices) in lines.enumerated() {
+                x = 7
+                y = 7 + 34 * CGFloat(lines.count - line - 1)
+                var remaining = width - 14 - 4 * CGFloat(indices.count - 1) - overhead[indices].reduce(0, +)
+                if indices.count == 1 { limits[indices.lowerBound] = max(0, remaining) }
+                remaining -= limits[indices].reduce(0, +)
+                let ordered = indices.sorted { natural[$0] - limits[$0] < natural[$1] - limits[$1] }
+                for (offset, i) in ordered.enumerated() {
+                    let share = floor(remaining / CGFloat(indices.count - offset))
+                    let extra = max(0, min(natural[i] - limits[i], share))
+                    limits[i] += extra
+                    remaining -= extra
+                }
+                for i in indices {
+                    let selected = i == highlighted
+                    let label = NSMutableAttributedString(attributedString: digits[i])
+                    label.append(Self.fit(titles[i], width: limits[i], focus: nil))
+                    if selected {
+                        label.addAttribute(.foregroundColor, value: colors.onAccent,
+                                           range: NSRange(location: 0, length: label.length))
+                    }
+                    add(label, selected: selected, inset: 9, gap: 4,
+                        key: i == spellingIndex ? RimeKey.tab : Int32(49 + i))
+                }
             }
         } else {
             let message: NSAttributedString
@@ -144,7 +168,9 @@ struct PreviewRow {
             if let limit { add(limit, selected: false, inset: 0, gap: 0) }
         }
         items = entries
-        bounds = NSRect(x: 0, y: 0, width: (entries.last?.frame.maxX ?? 0) + (choosing ? 7 : 14), height: 44)
+        bounds = NSRect(x: 0, y: 0,
+                        width: (entries.map { $0.frame.maxX }.max() ?? 0) + (choosing ? 7 : 14),
+                        height: (entries.first?.frame.maxY ?? 37) + 7)
     }
 
     private static func label(_ text: String, size: CGFloat = 15, color: NSColor,

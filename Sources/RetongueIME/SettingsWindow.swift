@@ -462,7 +462,7 @@ struct SettingsForm: View {
         if pair.direct { return "同语直接上屏，内容留在本机。" }
         if pair.localScript { return "简繁转换在本机完成，回车确认，Shift + 回车保留原文。" }
         if pair.source == .english { return "空格分词，停顿后翻译，回车确认。Shift + 回车保留英文。" }
-        return "空格选字。英文直接打，混输时按回车翻译整句，Shift + 回车保留原文。"
+        return "空格选字，Tab 保留英文后继续打拼音。回车翻译整句，Shift + 回车保留原文。"
     }
 
     private func language(_ name: String, selection: Binding<InputLanguage>, input: Bool) -> some View {

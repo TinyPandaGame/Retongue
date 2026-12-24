@@ -99,6 +99,54 @@ struct RetongueRimeChecks {
         func type(_ letters: String) {
             for code in letters.utf8 { precondition(input.key(Int32(code)) == .render) }
         }
+        let tab = RimeKey.tab
+        precondition(input.key(tab) == .pass)
+        for word in ["x", "lv", "nve", "you", "eBay", "iPhone10", "TinyBox", "github", "AI"] {
+            type("wozaiyong ")
+            for (index, code) in word.utf8.enumerated() {
+                guard input.key(Int32(code)) == .render,
+                      input.snapshot?.spelling == String(word.prefix(index + 1)) else {
+                    fputs("Missing literal candidate while typing \(word)\n", stderr)
+                    exit(1)
+                }
+            }
+            guard input.key(tab) == .render, input.snapshot == nil,
+                  input.state.phase == .paused, input.state.original == "我在用" + word,
+                  input.state.reading == "wozaiyong" else {
+                fputs("Tab must accept only the literal word and wait\n", stderr)
+                exit(1)
+            }
+            type("xiedaima ")
+            precondition(input.state.original == "我在用" + word + "写代码")
+            precondition(input.state.phase == .paused && input.state.reading == "wozaiyong xiedaima")
+            precondition(input.key(RimeKey.return) == .translate)
+            let revision = input.begin()
+            input.receive(input.state.original + "\nI use " + word + " to write code.", final: true, revision: revision)
+            precondition(input.key(RimeKey.return) == .commit("I use " + word + " to write code."))
+            precondition(input.finish() == nil)
+        }
+        type("nihao5")
+        guard input.snapshot?.spelling == "hao", input.key(tab) == .render,
+              input.state.original == "你hao", input.state.reading == "ni" else {
+            fputs("Literal candidate must keep a partial Chinese selection\n", stderr)
+            exit(1)
+        }
+        input.clear()
+        type("you")
+        precondition(input.key(tab, shift: true) == .pass)
+        precondition(input.key(RimeKey.pageDown) == .render && input.snapshot?.spelling == "you")
+        precondition(input.key(tab) == .render && input.state.original == "you")
+        input.clear()
+        type("nihao ")
+        let pendingWord = input.begin()
+        type("you")
+        precondition(input.key(tab) == .render && input.state.phase == .paused)
+        input.receive("你好\nStale", final: true, revision: pendingWord)
+        precondition(input.state.marked == "你好you" && input.state.phase == .paused)
+        type("ceshi")
+        precondition(input.key(RimeKey.return) == .translate && input.state.original == "你好you测试")
+        input.clear()
+        print("Always-visible spelling, Tab selection and Chinese continuation passed")
         type("nihao")
         _ = input.key(32)
         let pending = input.begin()
@@ -149,6 +197,62 @@ struct RetongueRimeChecks {
         precondition(input.state.marked == "你好" && input.state.phase == .waiting)
         input.clear()
         print("Mixed Chinese and English, casing, ambiguous words and whole-sentence commit passed")
+        type("wozaiyongG")
+        guard input.state.marked == "我在用G" else {
+            fputs("Keep Chinese visible from the first capital letter\n", stderr)
+            exit(1)
+        }
+        input.clear()
+        for word in ["GitHub", "github", "ChatGPT", "OpenAI", "DeepSeek", "API", "iPhone16", "hello",
+                     "AI", "Claude", "macOS", "Swift", "Codex", "English", "PDF", "PPT", "Retongue"] {
+            type("wozaiyong" + word + "xiedaima")
+            guard input.key(RimeKey.return) == .translate,
+                  input.state.original == "我在用" + word + "写代码",
+                  input.state.reading == "wozaiyong xiedaima" else {
+                fputs("Consecutive pinyin and \(word) must form one mixed sentence without spaces\n", stderr)
+                exit(1)
+            }
+            input.clear()
+        }
+        type("wozaiyongGitHub")
+        _ = input.key(RimeKey.backspace)
+        type("bxiedaima")
+        precondition(input.key(RimeKey.return) == .translate)
+        let continuous = input.begin()
+        input.receive("我在用GitHub写代码\nI write code using GitHub.", final: true, revision: continuous)
+        precondition(input.key(RimeKey.return) == .commit("I write code using GitHub."))
+        precondition(input.finish() == nil)
+        type("woyongChatGPTxueyingyu")
+        guard input.key(RimeKey.return) == .translate,
+              input.state.original == "我用ChatGPT学英语", input.state.reading == "woyong xueyingyu"
+        else { fputs("Learning example failed\n", stderr); exit(1) }
+        input.clear()
+        _ = try input.change(to: .init(source: .traditional, target: .english))
+        type("nihaoGitHubceshi")
+        precondition(input.key(RimeKey.return) == .translate && input.state.original == "你好GitHub測試")
+        input.clear()
+        _ = try input.change(to: .init(source: .simplified, target: .english))
+        for pinyin in ["nihaoshijie", "wobugan", "jianchata", "bianmacuowu", "woaini", "women", "shanghai", "wozaibeijing"] {
+            type(pinyin)
+            guard input.state.original.isEmpty && input.snapshot?.prefersSpelling != true else {
+                fputs("A pinyin phrase was split at a possible English word: \(pinyin)\n", stderr)
+                exit(1)
+            }
+            input.clear()
+        }
+        for identifier in ["GitHub.com", "GitHubDesktop", "iPhone16Pro", "GitLab", "OpenAPI", "Application", "Chatting", "MacBookPro"] {
+            type(identifier)
+            guard input.finish() == identifier else {
+                fputs("An English token was split too early: \(identifier)\n", stderr)
+                exit(1)
+            }
+        }
+        type("wozaiyongGitHubxiedaim")
+        _ = input.key(RimeKey.backspace)
+        type("ma")
+        precondition(input.key(32) == .render && input.state.phase == .paused)
+        precondition(input.key(RimeKey.return, shift: true) == .commit("我在用GitHub写代码"))
+        print("Space-free pinyin, inline English, undo and word boundaries passed")
         type("nihao")
         precondition(input.key(32) == .render && input.state.marked == "你好")
         precondition(input.state.reading == "nihao" && input.state.phase == .waiting)
@@ -212,11 +316,14 @@ struct RetongueRimeChecks {
         precondition(switched == .translate && input.state.original == "你好")
         input.clear()
         _ = try input.change(to: .init(source: .simplified, target: .simplified))
+        type("you")
+        precondition(input.key(tab) == .commit("you") && input.finish() == nil)
         type("GitHub")
         precondition(input.key(32) == .commit("GitHub") && input.state.marked.isEmpty)
         type("nihao")
         precondition(input.key(32) == .commit("你好") && input.state.marked.isEmpty)
         _ = try input.change(to: .init(source: .english, target: .simplified))
+        precondition(input.key(tab) == .pass)
         type("Hello")
         let old = input.begin()
         input.receive("Hello\n你好", final: true, revision: old)

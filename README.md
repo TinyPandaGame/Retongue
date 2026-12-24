@@ -38,14 +38,14 @@
 
 ## 一句话里夹着英文怎么打？
 
-不用切换输入法。试试直接打「我在用GitHub写代码」。
+在「简体中文 → 英文」下，拼音和常用英文可以一口气打完。遇到人名、产品名或容易和拼音混淆的词，按 <kbd>Tab</kbd> 或点候选栏末尾的英文原词，再接着打拼音。
 
-| 打拼音 | 直接打英文 | 接着打拼音 |
-| :---: | :---: | :---: |
-| `wozaiyong` <kbd>空格</kbd> | `GitHub` <kbd>空格</kbd> | `xiedaima` <kbd>回车</kbd> |
-| 我在用 | 我在用GitHub | 我在用GitHub写代码 |
+| 试试这样打 | 组成的原句 | 译文示例 |
+| :--- | :--- | :--- |
+| `wozaiyongGitHubxiedaima` | 我在用GitHub写代码 | I’m using GitHub to write code. |
+| `woyong` <kbd>空格</kbd> `Retongue` <kbd>Tab</kbd> `xueyingyu` | 我用Retongue学英语 | I’m using Retongue to learn English. |
 
-混输时，回车才开始翻译整句。等译文出来，再按回车上屏。碰到 `you` 这样的词，空格选「有」，按 <kbd>0</kbd> 保留英文。
+选完英文，停下来想一想也没关系。**按回车翻译整句，等译文完整显示后再按回车上屏。** 想保留自己打的原文，按 <kbd>Shift</kbd> + <kbd>回车</kbd>。
 
 ## 选本地翻译，还是云端模型？
 
@@ -82,6 +82,7 @@
 
 <p align="center">
   <a href="docs/guide.md#试打与快捷键">快捷键</a>
+  &nbsp; · &nbsp; <a href="https://github.com/TinyPandaGame/Retongue/releases/download/v0.0.1/Retongue-0.0.1-Guide.pdf">下载使用说明 PDF</a>
   &nbsp; · &nbsp; <a href="docs/guide.md#卸载系统版">卸载</a>
   &nbsp; · &nbsp; <a href="https://github.com/TinyPandaGame/Retongue/issues">反馈问题</a>
   <br>
