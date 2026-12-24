@@ -1,0 +1,3 @@
+# Selected words and spellings must not be written to a user dictionary.
+patch:
+  translator/enable_user_dict: false
