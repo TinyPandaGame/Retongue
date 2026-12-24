@@ -8,6 +8,9 @@ let rimePrefix = URL(fileURLWithPath: #filePath)
     .appendingPathComponent(".build/librime")
     .path
 
+let coreLibrary = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+    .appendingPathComponent("Core/target/release/libdsime.a").path
+
 let package = Package(
     name: "Retongue",
     platforms: [
@@ -23,6 +26,12 @@ let package = Package(
     ],
     targets: [
         .target(name: "RetongueCore"),
+        .target(name: "CDsime", publicHeadersPath: "include", linkerSettings: [
+            .unsafeFlags([coreLibrary]),
+            .linkedFramework("Security"),
+            .linkedFramework("SystemConfiguration"),
+            .linkedLibrary("iconv"),
+        ]),
         .target(
             name: "RetongueRimeBridge",
             publicHeadersPath: "include",
@@ -40,11 +49,11 @@ let package = Package(
         ),
         .target(
             name: "RetongueRime",
-            dependencies: ["RetongueRimeBridge"]
+            dependencies: ["RetongueRimeBridge", "RetongueCore"]
         ),
         .executableTarget(
             name: "RetongueIME",
-            dependencies: ["RetongueCore", "RetongueRime"],
+            dependencies: ["RetongueCore", "RetongueRime", "CDsime"],
             linkerSettings: [
                 .linkedFramework("AppKit"),
                 .linkedFramework("Carbon"),
@@ -65,6 +74,10 @@ let package = Package(
             linkerSettings: [
                 .linkedFramework("Translation"),
             ]
+        ),
+        .testTarget(
+            name: "RetongueIntegrationTests",
+            dependencies: ["RetongueIME", "RetongueRime", "RetongueCore", "CDsime"]
         ),
         .testTarget(
             name: "RetongueCoreTests",

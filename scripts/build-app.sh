@@ -10,6 +10,7 @@ app_bundle="$project_dir/.build/Retongue.app"
 cd "$project_dir"
 
 "$project_dir/scripts/prepare-librime.sh"
+cargo build --manifest-path Core/Cargo.toml --release --locked --lib
 swift build -c "$configuration" --product RetongueIME
 binary_dir=$(swift build -c "$configuration" --show-bin-path)
 
@@ -33,6 +34,11 @@ cp "$project_dir/Vendor/rime-luna-pinyin/LICENSE" \
 cp "$project_dir/Vendor/rime-essay/LICENSE" \
   "$app_bundle/Contents/Resources/ThirdPartyLicenses/RimeEssay-LICENSE.txt"
 
+licenses="$app_bundle/Contents/Resources/ThirdPartyLicenses"
+cp Core/LICENSE "$licenses/ds-input-LICENSE.txt"
+cp Core/licenses/Unicode-ICU4X.txt Core/licenses/Unicode-ident.txt "$licenses/"
+cargo metadata --manifest-path Core/Cargo.toml --locked --offline --format-version 1 \
+  --filter-platform aarch64-apple-darwin | python3 scripts/rust-notices.py > "$licenses/Rust-LICENSES.txt"
 for module in rime-prelude rime-luna-pinyin rime-essay; do
   cp "$project_dir/Vendor/$module/AUTHORS" \
     "$app_bundle/Contents/Resources/ThirdPartyLicenses/$module-AUTHORS.txt"

@@ -1,0 +1,167 @@
+import AppKit
+import RetongueCore
+import RetongueRime
+
+/// Measure the same attributed runs that the panel paints. The host app can
+/// change its colors independently of the input method, so avoid vibrancy.
+@MainActor
+struct PreviewRow {
+    struct Item {
+        let text: NSAttributedString
+        let frame: NSRect
+        let selected: Bool
+    }
+
+    struct Palette {
+        let paper, text, secondary, edge, divider, badge, badgeText, error: NSColor
+        let accent = NSColor(rgb: 0xf1c05d)
+        let onAccent = NSColor(rgb: 0x342521)
+
+        init(dark: Bool) {
+            paper = NSColor(rgb: dark ? 0x302723 : 0xfff8eb)
+            text = NSColor(rgb: dark ? 0xfff8eb : 0x342521)
+            secondary = NSColor(rgb: dark ? 0xe0c8b5 : 0x765c4c)
+            edge = NSColor(rgb: dark ? 0xbb9d82 : 0x583b30)
+            divider = NSColor(rgb: dark ? 0x70594d : 0xddc4aa)
+            badge = NSColor(rgb: dark ? 0xf4dfc3 : 0x583b30)
+            badgeText = NSColor(rgb: dark ? 0x342521 : 0xfff8eb)
+            error = NSColor(rgb: dark ? 0xffad91 : 0xad3b2b)
+        }
+    }
+
+    let palette: Palette
+    let items: [Item]
+    let bounds: NSRect
+    let choosing: Bool
+
+    init?(_ state: InlineComposition, snapshot: RimeSnapshot?, maxWidth: CGFloat, dark: Bool) {
+        let colors = Palette(dark: dark)
+        palette = colors
+        let candidates = snapshot?.candidates ?? []
+        choosing = state.phase == .choosing && !candidates.isEmpty
+        let width = min(maxWidth, 780)
+        var entries: [Item] = []
+        var x: CGFloat = 7
+
+        func add(_ text: NSAttributedString, selected: Bool, inset: CGFloat, gap: CGFloat) {
+            let frame = NSRect(x: x, y: 7, width: ceil(text.size().width) + 2 * inset, height: 30)
+            entries.append(Item(text: text, frame: frame, selected: selected))
+            x = frame.maxX + gap
+        }
+
+        if choosing {
+            // Short candidates keep their natural width. Divide only the space
+            // left over among long candidates, including the last one on the page.
+            let titles = candidates.map { Self.label($0.text, size: 16, color: colors.text, weight: .medium) }
+            let digits = candidates.indices.map { i in
+                Self.label("\(i + 1)\u{2002}", size: 13,
+                           color: i == snapshot?.highlightedIndex ? colors.onAccent : colors.secondary,
+                           weight: .semibold)
+            }
+            let count = CGFloat(titles.count)
+            let budget = width - 14 - 4 * (count - 1) - 18 * count
+                - digits.reduce(0) { $0 + ceil($1.size().width) }
+            var remaining = budget
+            var cap: CGFloat = 0
+            for (index, natural) in titles.map({ ceil($0.size().width) }).sorted().enumerated() {
+                cap = floor(remaining / (count - CGFloat(index)))
+                if natural >= cap { break }
+                remaining -= natural
+            }
+            for i in titles.indices {
+                let selected = i == snapshot?.highlightedIndex
+                let label = NSMutableAttributedString(attributedString: digits[i])
+                label.append(Self.fit(titles[i], width: cap, focus: nil))
+                if selected {
+                    label.addAttribute(.foregroundColor, value: colors.onAccent,
+                                       range: NSRange(location: 0, length: label.length))
+                }
+                add(label, selected: selected, inset: 9, gap: 4)
+            }
+        } else {
+            let message: NSAttributedString
+            var focus: Int?
+            switch state.phase {
+            case .choosing:
+                message = Self.label("暂无候选", color: colors.secondary)
+            case .failed(let reason):
+                let error = NSMutableAttributedString(attributedString: Self.label(reason, color: colors.error))
+                error.append(Self.label("   ⇧↩ 上屏原文", size: 13, color: colors.secondary))
+                message = error
+            case .translated, .translating:
+                if let corrected = state.corrected {
+                    let content = NSMutableAttributedString(attributedString: Self.label(corrected, size: 16, color: colors.text))
+                    for change in Array(corrected).difference(from: Array(state.original)).insertions {
+                        guard case let .insert(offset, _, _) = change else { continue }
+                        focus = focus ?? offset
+                        let start = corrected.index(corrected.startIndex, offsetBy: offset)
+                        let range = NSRange(start...start, in: corrected)
+                        content.addAttributes([.backgroundColor: colors.accent, .foregroundColor: colors.onAccent,
+                                               .font: NSFont.systemFont(ofSize: 16, weight: .bold),
+                                               .underlineStyle: NSUnderlineStyle.single.rawValue], range: range)
+                    }
+                    message = content
+                } else {
+                    message = Self.label("翻译中…", color: colors.secondary)
+                }
+            default:
+                guard state.limitReached else { return nil }
+                message = Self.label("原文最多 280 个字符", color: colors.error)
+            }
+            add(Self.label("简 → 英", size: 14, color: colors.badgeText, weight: .semibold),
+                selected: true, inset: 10, gap: 12)
+            let limit = state.full && (state.phase == .translated || state.phase == .translating)
+                ? Self.label("已达 280 字", size: 13, color: colors.secondary) : nil
+            let tail = limit.map { ceil($0.size().width) + 12 } ?? 0
+            add(Self.fit(message, width: width - x - tail - 14, focus: focus),
+                selected: false, inset: 0, gap: 12)
+            if let limit { add(limit, selected: false, inset: 0, gap: 0) }
+        }
+        items = entries
+        bounds = NSRect(x: 0, y: 0, width: (entries.last?.frame.maxX ?? 0) + (choosing ? 7 : 14), height: 44)
+    }
+
+    private static func label(_ text: String, size: CGFloat = 15, color: NSColor,
+                              weight: NSFont.Weight = .regular) -> NSAttributedString {
+        NSAttributedString(string: text, attributes: [
+            .font: NSFont.systemFont(ofSize: size, weight: weight), .foregroundColor: color
+        ])
+    }
+
+    // Trim only the preview. A correction near the middle of a long sentence
+    // stays in view. Slice on Character boundaries, including multi-scalar emoji.
+    private static func fit(_ text: NSAttributedString, width: CGFloat, focus: Int?) -> NSAttributedString {
+        guard ceil(text.size().width) > width else { return text }
+        let string = text.string
+        let indices = Array(string.indices) + [string.endIndex]
+        let length = indices.count - 1
+        let ellipsis = NSAttributedString(string: "…", attributes: [
+            .font: NSFont.systemFont(ofSize: 14), .foregroundColor: NSColor.secondaryLabelColor
+        ])
+        var best = NSAttributedString(string: "")
+        var low = 0, high = length
+        while low <= high {
+            let n = (low + high) / 2
+            let start = min(max(0, (focus ?? 0) - n / 2), length - n)
+            let result = NSMutableAttributedString()
+            if start > 0 { result.append(ellipsis) }
+            let span = NSRange(indices[start]..<indices[start + n], in: string)
+            result.append(text.attributedSubstring(from: span))
+            if start + n < length { result.append(ellipsis) }
+            if ceil(result.size().width) <= width {
+                best = result
+                low = n + 1
+            } else {
+                high = n - 1
+            }
+        }
+        return best
+    }
+}
+
+private extension NSColor {
+    convenience init(rgb: Int) {
+        self.init(srgbRed: CGFloat(rgb >> 16) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
+                  blue: CGFloat(rgb & 255) / 255, alpha: 1)
+    }
+}

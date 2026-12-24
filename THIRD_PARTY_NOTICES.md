@@ -12,7 +12,13 @@ Copyright (c) 2026 Max Lv. The standalone translation core adapts the MIT
 licensed engine and C interface from revision `8467a16b`. The full license
 is in `Core/LICENSE`. No pretrained model or training data is included.
 
-## Rust dependencies used by the standalone benchmark
+## Rust dependencies
+
+The application includes the core license as `ThirdPartyLicenses/ds-input-LICENSE.txt`.
+The original Unicode copyright and permission notices accompany every copy
+as `ThirdPartyLicenses/Unicode-ICU4X.txt` and `ThirdPartyLicenses/Unicode-ident.txt`
+in the app resources. Other Rust license texts and component versions are listed
+in `ThirdPartyLicenses/Rust-LICENSES.txt`.
 
 Tokio is MIT licensed. Reqwest, serde, serde_json and native-tls are available
 under MIT or Apache-2.0. For exact versions see `Core/Cargo.lock`.

@@ -126,6 +126,10 @@ public final class RimeEngine {
         return snapshot(consumed: consumed)
     }
 
+    public var rawInput: String {
+        takeString(lf_rime_session_copy_input(session)) ?? ""
+    }
+
     public func clear() {
         guard let session else { return }
         lf_rime_session_clear(session)

@@ -7,14 +7,12 @@ final class RetongueApplicationDelegate: NSObject, NSApplicationDelegate {
     private var inputMethodServer: IMKServer?
 
     func applicationWillFinishLaunching(_ notification: Notification) {
-        if InputProduct.current.usesRime {
-            do {
-                try AppEnvironment.shared.start()
-            } catch {
-                fputs("Retongue startup failed: \(error.localizedDescription)\n", stderr)
-            }
+        do {
+            try AppEnvironment.shared.start()
+            _ = TranslationService.shared
+        } catch {
+            fputs("Retongue 拼音引擎启动失败\n", stderr)
         }
-
         let bundle = Bundle.main
         let identifier = bundle.bundleIdentifier ?? "com.tinypanda.inputmethod.Retongue"
         let connectionName = bundle.object(forInfoDictionaryKey: "InputMethodConnectionName") as? String
@@ -156,6 +154,19 @@ enum RetongueApplication {
     }
 
     static func main() {
+        if CommandLine.arguments == [CommandLine.arguments[0], "--store-deepseek-key-stdin"] {
+            // Do not accept credentials on the command line or on an echoing terminal.
+            var mode = termios()
+            guard isatty(STDIN_FILENO) == 0 ||
+                    (tcgetattr(STDIN_FILENO, &mode) == 0 && (mode.c_lflag & UInt(ECHO)) == 0),
+                  let key = readLine()?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  key.hasPrefix("sk-"), key.count > 10,
+                  Credentials.store(key, for: ServiceSettings.deepSeek),
+                  Credentials.load(ServiceSettings.deepSeek) == key else { exit(1) }
+            print("Retongue 钥匙串写入和回读通过")
+            return
+        }
+
         if CommandLine.arguments.contains("--install-input-source") {
             guard let identifiers = inputSourceIdentifiers() else {
                 fputs("Retongue input-source identifiers are missing\n", stderr)

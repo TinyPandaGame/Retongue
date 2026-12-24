@@ -142,6 +142,12 @@ void lf_rime_session_clear(LFRimeSession *session) {
     }
 }
 
+char *lf_rime_session_copy_input(LFRimeSession *session) {
+    return session && g_api && g_api->get_input
+        ? copy_string(g_api->get_input(session->identifier))
+        : NULL;
+}
+
 char *lf_rime_session_take_commit(LFRimeSession *session) {
     if (!session || !g_api) {
         return NULL;
