@@ -1,3 +1,5 @@
+<img align="right" width="72" src="assets/icon.png" alt="Retongue">
+
 # Retongue 使用指南
 
 [返回首页](../README.md) · [下载 0.0.1 通用安装包](https://github.com/TinyPandaGame/Retongue/releases/download/v0.0.1/Retongue-0.0.1-macOS-universal.dmg)
@@ -48,6 +50,12 @@ Retongue 是适用于 Apple 芯片和 Intel Mac 的通用输入法，构建目�
 ## 试打与快捷键
 
 选择「简 → 英」，输入 `nihao` 后按空格选字。光标处会显示“你好”。停顿 500 毫秒后开始翻译，光标旁会显示小转圈。首段译文出现时转圈消失，译文在原位置逐步展开。浮层显示原文，高亮 AI 纠正的字。
+
+例如，你想打「我晚点到」，却选成了「我玩点到」。云端模型可以根据读音和句意纠正同音字，浮窗会高亮改过的「晚」字。按 Shift + 回车仍然可以输入自己最初选的字。
+
+<p align="center">
+  <img src="assets/preview.png" width="300" alt="原文浮窗示例，标出同音字纠正后的「晚」">
+</p>
 
 | 操作 | 结果 |
 | --- | --- |
