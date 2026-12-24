@@ -5,9 +5,31 @@
 @MainActor
 final class RetongueApplicationDelegate: NSObject, NSApplicationDelegate {
     private var inputMethodServer: IMKServer?
+    private static var firstRun: FirstRun?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        Self.presentSetupIfNeeded()
+    }
+
+    static func presentSetupIfNeeded() {
+        guard firstRun != nil else { return }
+        // Wait for IMKit activation to finish before bringing up a window.
+        DispatchQueue.main.async {
+            guard let firstRun, !IsSecureEventInputEnabled() else { return }
+            Self.firstRun = nil
+            if firstRun.claimPresentation(installed: RetongueApplication.isInstalled, secure: false) {
+                SettingsWindow.shared.show(guide: true)
+            }
+        }
+    }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         do {
+            if RetongueApplication.isInstalled {
+                let path = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                    .appendingPathComponent("Retongue/config.json")
+                Self.firstRun = FirstRun(existingConfiguration: FileManager.default.fileExists(atPath: path.path))
+            }
             try AppEnvironment.shared.start()
             _ = TranslationService.shared
         } catch {
@@ -102,6 +124,16 @@ enum RetongueApplication {
             && boolProperty(source, key: kTISPropertyInputSourceIsSelectCapable)
     }
 
+    static var isInstalled: Bool {
+        guard let ids = inputSourceIdentifiers() else { return false }
+        return hasSupportedInstallationPath(bundleIdentifier: ids.bundle)
+    }
+
+    static var sourceEnabled: Bool {
+        guard let ids = inputSourceIdentifiers() else { return false }
+        return isEnabledAndSelectable(bundleIdentifier: ids.bundle, sourceIdentifier: ids.source)
+    }
+
     private static func installInputSource(
         bundleIdentifier: String,
         sourceIdentifier: String
@@ -154,6 +186,12 @@ enum RetongueApplication {
     }
 
     static func main() {
+        if CommandLine.arguments.dropFirst().elementsEqual(["--check-packaged-runtime"]) {
+            do { try RuntimeCheck.run() }
+            catch { fputs("Retongue package self-check failed\n", stderr); exit(1) }
+            return
+        }
+
         if CommandLine.arguments == [CommandLine.arguments[0], "--store-deepseek-key-stdin"] {
             // Do not accept credentials on the command line or on an echoing terminal.
             var mode = termios()

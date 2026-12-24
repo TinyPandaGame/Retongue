@@ -35,23 +35,26 @@ notice in `Core/licenses/Unicode-ident.txt`.
 
 - Project: <https://github.com/rime/librime>
 - License: BSD 3-Clause
-- Version used by the Apple Silicon release build: 1.17.0
-- Embedded in distributable application bundles together with its required dynamic-library dependencies.
+- Universal macOS runtime 1.17.0, revision 33e7814, BSD 3-Clause.
+- The official [release archives](https://github.com/rime/librime/releases/tag/1.17.0)
+  supply the runtime, headers and matching OpenCC data. The app embeds
+  librime.1.dylib signed for this bundle. No optional Rime plugins are shipped.
 
 ## Embedded runtime dependencies
 
-The Apple Silicon installer embeds the following libraries required by librime.
-Library load paths and code signatures are adjusted for the app bundle.
+Source revisions follow the [1.17.0 dependency tree](https://github.com/rime/librime/tree/1.17.0/deps).
+The component licenses are in the app's ThirdPartyLicenses folder.
 
-| Component | Version | License |
+| Component | Revision or version | License |
 | --- | --- | --- |
-| gflags | 2.3.1 | BSD 3-Clause |
-| glog | 0.7.1 | BSD 3-Clause |
-| LevelDB | 1.23 | BSD 3-Clause |
-| marisa-trie | 0.3.1 | BSD 2-Clause or LGPL 2.1+ |
-| OpenCC (library and selected conversion data) | 1.4.2 | Apache 2.0 |
-| Snappy | 1.3.1 | BSD 3-Clause |
-| yaml-cpp | 0.9.0 | MIT |
+| glog | 7b134a5c | BSD 3-Clause |
+| LevelDB | 99b3c03b | BSD 3-Clause |
+| marisa-trie | 3e87d53b | BSD 2-Clause option |
+| OpenCC library and selected conversion data | 1.1.9 (556ed224) | Apache 2.0 |
+| yaml-cpp | 2f86d137 | MIT |
+| Boost, UTF8-CPP | librime headers and build dependencies | Boost Software License 1.0 |
+| darts-clone | 0.32 | BSD 3-Clause |
+| RapidJSON headers | 1.1.0 | MIT, including applicable third-party notices |
 
 The complete upstream license texts used for packaging are kept in
 `installer/ThirdPartyLicenses/` and copied into each distributable application

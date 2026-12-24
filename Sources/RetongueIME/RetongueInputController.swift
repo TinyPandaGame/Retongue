@@ -48,6 +48,7 @@ final class RetongueInputController: IMKInputController {
         }
         menu.addItem(.separator())
         item("Retongue 设置…", action: #selector(openSettings(_:)))
+        item("使用引导…", action: #selector(openGuide(_:)))
         return menu
     }
 
@@ -97,6 +98,11 @@ final class RetongueInputController: IMKInputController {
         }
     }
 
+    @objc private func openGuide(_ sender: Any?) {
+        commitComposition(activeClient)
+        SettingsWindow.shared.show(guide: true)
+    }
+
     @objc func openSettings(_ sender: Any?) {
         commitComposition(activeClient)
         SettingsWindow.shared.show()
@@ -105,6 +111,7 @@ final class RetongueInputController: IMKInputController {
     override func activateServer(_ sender: Any!) {
         activeClient = sender as? any IMKTextInput
         active = true
+        RetongueApplicationDelegate.presentSetupIfNeeded()
         if IsSecureEventInputEnabled() { discard(); return }
         syncDirection()
     }

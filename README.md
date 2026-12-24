@@ -1,6 +1,16 @@
 # Retongue
 
-Retongue 是面向 Apple 芯片 Mac 的输入法，需要 macOS 26 或更高版本。在当前输入框里打完整句，确认后再上屏。
+Retongue 是适用于 Apple 芯片和 Intel Mac 的通用输入法，构建目标为 macOS 13 及以上。在当前输入框里打完整句，确认后再上屏。
+
+## 首次安装
+
+同一个安装包包含 arm64 和 x86_64。安装器会把输入法放入 `/Library/Input Methods/Retongue.app`，并为当前登录用户尝试启用。安装需要管理员授权。请避免同时安装个人目录版和系统版。文件名带 `unsigned` 的包仅用于受控测试，尚未通过 Developer ID 签名和 Apple 公证，macOS 可能阻止安装。
+
+1. 在屏幕右上角的输入法菜单中选择 Retongue。若没有出现，请在「系统设置 → 键盘 → 文字输入 → 编辑」中点 ＋ 添加。必要时注销后重新登录。
+2. 首次引导会检测启用状态。选择输入和输出语言。要在本机直接选字，可以点「先用本机输入」。要使用云端翻译，请选服务并填写自己的 API key。
+3. 点「保存并试用」，再点「运行示例」。云端模式只在你点击后向所选服务发送该固定示例和读音。试用完成后可以在备忘录等应用中输入自己的句子。
+
+引导可以跳过，已有配置的用户升级后不会自动弹出。需要再次打开时，在输入法菜单中点「使用引导…」。
 
 ## 开始使用
 
@@ -32,15 +42,15 @@ Retongue 是面向 Apple 芯片 Mac 的输入法，需要 macOS 26 或更高版�
 
 ## 安装到当前用户
 
-构建需要 Swift、Rust、Python 3 和 Homebrew。运行以下命令。
+开发者从源码构建需要完整 Xcode、Python 3 和使用 rustup 安装的 Rust。安装包用户无需准备开发工具。
 
 ```sh
 git submodule update --init
-brew install opencc leveldb gflags glog yaml-cpp
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 ./scripts/install-local.sh
 ```
 
-脚本校验并准备 librime 1.17.0，构建 Rust 静态库，再安装到 `~/Library/Input Methods/Retongue.app`。如菜单中没有 Retongue，请打开「系统设置 → 键盘 → 文字输入 → 编辑」添加它。本地重新签名后，钥匙串可能要求再次确认访问。
+脚本会校验并解压 librime 1.17.0 的官方通用构建及配套 OpenCC 数据，构建两种架构的 Rust 静态库，再安装到 `~/Library/Input Methods/Retongue.app`。如菜单中没有 Retongue，请打开「系统设置 → 键盘 → 文字输入 → 编辑」添加它。本地重新签名后，钥匙串可能要求再次确认访问。
 
 ## 开发验证
 
@@ -48,9 +58,8 @@ XCTest 需要完整 Xcode。以下命令只对当前终端指定开发工具目�
 
 ```sh
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
-./scripts/prepare-librime.sh
+./scripts/prepare-universal.sh
 cargo test --manifest-path Core/Cargo.toml --locked
-cargo build --manifest-path Core/Cargo.toml --locked --release --lib
 swift test
 swift run retongue-core-checks
 shared_dir=$(./scripts/prepare-rime-data.sh)
@@ -62,6 +71,14 @@ swift run retongue-rime-checks "$shared_dir" "$(mktemp -d .build/rime-check.XXXX
 
 ## 打包
 
-运行 `./scripts/build-installer.sh release` 生成安装包和 SHA-256 校验文件，输出目录为 `.build/dist`。未签名、未公证的包仅供本机测试。请避免在同一台 Mac 上同时安装系统版与当前用户版。
+运行 `./scripts/build-installer.sh release` 生成通用安装包和 SHA-256 校验文件，输出目录为 `.build/dist`。脚本会从最终安装包解出应用，逐个验证两个架构的最低系统版本和依赖路径，并检查签名完整性、构建路径和疑似密钥。
+
+在已安装 Rosetta 的 Apple 芯片 Mac 上运行以下命令，离线验证包内的两种架构。该检查使用临时目录，无需安装输入法，也不会调用钥匙串或翻译服务。
+
+```sh
+./scripts/check-universal.sh .build/dist/Retongue-0.3.0-macOS-universal-unsigned.pkg
+```
+
+准备对外发布时，用环境变量 `CODE_SIGN_IDENTITY` 和 `INSTALLER_SIGN_IDENTITY` 分别指定已安装的 Developer ID Application 和 Developer ID Installer 身份，用 `NOTARYTOOL_PROFILE` 指定钥匙串中的公证配置名称。再次执行打包脚本，完成签名、公证和装订。发布前在独立的 Apple 芯片和 Intel Mac 上验证安装、首次配置和输入，并确认 Gatekeeper 接受安装包。
 
 第三方许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)，也可以从设置窗口打开。

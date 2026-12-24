@@ -5,16 +5,16 @@ import PackageDescription
 
 let rimePrefix = URL(fileURLWithPath: #filePath)
     .deletingLastPathComponent()
-    .appendingPathComponent(".build/librime")
+    .appendingPathComponent(".build/universal/runtime")
     .path
 
 let coreLibrary = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-    .appendingPathComponent("Core/target/release/libdsime.a").path
+    .appendingPathComponent(".build/universal/libdsime.a").path
 
 let package = Package(
     name: "Retongue",
     platforms: [
-        .macOS("26.0"),
+        .macOS(.v13),
     ],
     products: [
         .library(name: "RetongueCore", targets: ["RetongueCore"]),

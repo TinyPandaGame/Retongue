@@ -56,7 +56,7 @@ int lf_rime_initialize(
     traits.user_data_dir = user_data_dir;
     traits.distribution_name = "Retongue";
     traits.distribution_code_name = "retongue";
-    traits.distribution_version = "0.2.2";
+    traits.distribution_version = "0.3.0";
     traits.app_name = "rime.retongue";
     traits.min_log_level = 2;
     traits.log_dir = log_dir ? log_dir : "";

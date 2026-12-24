@@ -4,6 +4,10 @@ import Translation
 @main
 struct RetongueTranslationChecks {
     static func main() async throws {
+        guard #available(macOS 26.0, *) else {
+            print("Apple Translation self-check requires macOS 26 or later")
+            exit(2)
+        }
         let source = Locale.Language(identifier: "zh-Hans")
         let target = Locale.Language(identifier: "en")
         let status = await LanguageAvailability().status(from: source, to: target)

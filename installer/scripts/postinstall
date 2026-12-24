@@ -62,4 +62,7 @@ install_and_verify "$chinese_binary" "Retongue 中文" || true
 if ! run_as_console_user "$chinese_binary" --verify-input-source; then
   install_and_verify "$chinese_binary" "Retongue 中文" || true
 fi
+# Launch in the console user's session. The app decides whether onboarding
+# is due, without selecting an input source or accessing the root profile.
+run_as_console_user /usr/bin/open -g "$chinese_app" >/dev/null 2>&1 || true
 exit 0

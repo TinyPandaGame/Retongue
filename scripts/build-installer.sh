@@ -5,7 +5,7 @@ export COPYFILE_DISABLE=1
 
 project_dir=${0:A:h:h}
 configuration=${1:-release}
-architecture=arm64
+architecture=arm64,x86_64
 app_sign_identity=${CODE_SIGN_IDENTITY:--}
 installer_sign_identity=${INSTALLER_SIGN_IDENTITY:-}
 notarytool_profile=${NOTARYTOOL_PROFILE:-}
@@ -41,7 +41,7 @@ else
   exit 64
 fi
 
-package_filename="Retongue-${package_version}-macOS-${architecture}${signature_suffix}.pkg"
+package_filename="Retongue-${package_version}-macOS-universal${signature_suffix}.pkg"
 output_package="$dist_dir/$package_filename"
 
 mkdir -p "$project_dir/.build" "$dist_dir"
@@ -64,83 +64,15 @@ mkdir -p "$payload_input_methods"
   "$payload_input_methods/Retongue.app"
 /usr/bin/xattr -cr "$payload_root"
 
-verify_self_contained_bundle() {
-  local app_bundle=$1
-  local executable_name
-  local executable
-  local mach_o
-  local detected_architectures
-  local dependency
-  local rpath
-  local -a mach_o_files
-
-  executable_name=$(/usr/libexec/PlistBuddy \
-    -c 'Print :CFBundleExecutable' "$app_bundle/Contents/Info.plist")
-  executable="$app_bundle/Contents/MacOS/$executable_name"
-
-  codesign --verify --deep --strict "$app_bundle"
-
-  mach_o_files=("$executable")
-  while IFS= read -r mach_o; do
-    mach_o_files+=("$mach_o")
-  done < <(/usr/bin/find "$app_bundle/Contents/Frameworks" \
-    -type f -name '*.dylib' -print | /usr/bin/sort)
-
-  for mach_o in "${mach_o_files[@]}"; do
-    detected_architectures=$(lipo -archs "$mach_o")
-    if [[ "$detected_architectures" != "$architecture" ]]; then
-      echo "Expected an arm64-only release, found '$detected_architectures': $mach_o" >&2
-      exit 65
-    fi
-
-    while IFS= read -r dependency; do
-      [[ -n "$dependency" ]] || continue
-      case "$dependency" in
-        /System/Library/*|/usr/lib/*|/Library/Apple/System/*) ;;
-        @rpath/*)
-          if [[ ! -f "$app_bundle/Contents/Frameworks/${dependency:t}" ]]; then
-            echo "Bundled dependency is missing for $mach_o: $dependency" >&2
-            exit 65
-          fi
-          ;;
-        *)
-          echo "External dependency remains in $mach_o: $dependency" >&2
-          exit 65
-          ;;
-      esac
-    done < <(otool -L "$mach_o" \
-      | /usr/bin/tail -n +2 \
-      | /usr/bin/sed -E 's/^[[:space:]]+([^[:space:]]+).*/\1/')
-
-    while IFS= read -r rpath; do
-      [[ -n "$rpath" ]] || continue
-      case "$rpath" in
-        @*|/System/Library/*|/usr/lib/*|/Library/Apple/System/*) ;;
-        *)
-          echo "External LC_RPATH remains in $mach_o: $rpath" >&2
-          exit 65
-          ;;
-      esac
-    done < <(otool -l "$mach_o" | /usr/bin/awk '
-      $1 == "cmd" && $2 == "LC_RPATH" { in_rpath = 1; next }
-      in_rpath && $1 == "path" { print $2; in_rpath = 0 }
-    ')
-  done
-}
-
-verify_self_contained_bundle "$payload_input_methods/Retongue.app"
+python3 "$project_dir/scripts/verify-universal.py" "$payload_input_methods/Retongue.app"
 
 for opencc_resource in \
   t2s.json \
   t2hk.json \
   t2tw.json \
-  CJK_Compatibility_Ideographs.ocd2 \
   TSPhrases.ocd2 \
-  TSCharactersExt.ocd2 \
   TSCharacters.ocd2 \
-  HKVariantsPhrases.ocd2 \
   HKVariants.ocd2 \
-  TWVariantsPhrases.ocd2 \
   TWVariants.ocd2; do
   if [[ ! -r "$payload_input_methods/Retongue.app/Contents/Resources/Rime/opencc/$opencc_resource" ]]; then
     echo "Chinese input method is missing OpenCC data: $opencc_resource" >&2
@@ -215,9 +147,13 @@ if [[ -n "$installer_sign_identity" ]]; then
 fi
 productbuild "${productbuild_arguments[@]}" "$staged_package" >/dev/null
 
-pkgutil --expand "$staged_package" "$work_dir/expanded" >/dev/null
+pkgutil --expand-full "$staged_package" "$work_dir/expanded" >/dev/null
 test -f "$work_dir/expanded/Distribution"
-test -f "$work_dir/expanded/Retongue-input-methods.pkg/Payload"
+python3 "$project_dir/scripts/verify-universal.py" \
+  "$work_dir/expanded/Retongue-input-methods.pkg/Payload/Library/Input Methods/Retongue.app"
+distribution="$work_dir/expanded/Distribution"
+test "$(xmllint --xpath 'string(//options/@hostArchitectures)' "$distribution")" = "$architecture"
+test "$(xmllint --xpath 'string(//os-version/@min)' "$distribution")" = 13.0
 test -f "$work_dir/expanded/Retongue-input-methods.pkg/Scripts/postinstall"
 
 package_info="$work_dir/expanded/Retongue-input-methods.pkg/PackageInfo"
