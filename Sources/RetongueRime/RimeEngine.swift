@@ -130,6 +130,12 @@ public final class RimeEngine {
         takeString(lf_rime_session_copy_input(session)) ?? ""
     }
 
+    public func selectSchema(_ schema: String) throws {
+        guard let session, lf_rime_session_select_schema(session, schema) != 0 else {
+            throw RimeEngineError.sessionCreationFailed("无法切换输入词库")
+        }
+    }
+
     public func clear() {
         guard let session else { return }
         lf_rime_session_clear(session)

@@ -100,7 +100,7 @@ DsSession *ds_session_new(DsEngine *engine);
 void       ds_session_free(DsSession *session);
 
 /* Both setters return DS_OK or DS_ERR_CONFIG and invalidate previous work.
- * Source: zh-Hans, yue-Hant-HK. Target: either source tag or en. */
+ * Source and target: zh-Hans, zh-Hant, yue-Hant-HK or en. */
 int32_t ds_session_set_languages(DsSession *session, const char *source, const char *target);
 int32_t ds_session_set_source(DsSession *session, const char *text, const char *reading);
 

@@ -59,12 +59,28 @@ cp "$project_dir/Vendor/rime-prelude"/*.yaml "$destination/"
 cp "$project_dir/Vendor/rime-luna-pinyin"/*.yaml "$destination/"
 cp "$project_dir/Vendor/rime-essay/essay.txt" "$destination/essay.txt"
 cp "$project_dir/Resources/Rime/default.custom.yaml" "$destination/default.custom.yaml"
-cp "$project_dir/Resources/Rime/luna_pinyin_simp.custom.yaml" "$destination/"
+cp "$project_dir/Resources/Rime/"luna_pinyin*.custom.yaml "$destination/"
+cp "$project_dir/Resources/Rime/"retongue_jyutping.*.yaml "$destination/"
+cantonese="$project_dir/Vendor/rime-cantonese"
+if [[ ! -f "$cantonese/LICENSE-CC-BY" ]]; then
+  echo "Missing Cantonese submodule. Run git submodule update --init." >&2
+  exit 66
+fi
+for resource in chars words phrase lettered; do
+  cp "$cantonese/jyut6ping3.$resource.dict.yaml" "$destination/"
+done
+cp "$cantonese/essay-cantonese.txt" "$cantonese/symbols_cantonese.yaml" "$destination/"
+cp "$cantonese/opencc/t2hkf.json" "$cantonese/opencc/HKVariantsFull.txt" "$destination/opencc/"
+if [[ -n "$(find "$destination" -iname '*jyut6ping3.maps*' -print -quit)" ]] ||
+   grep -q 'jyut6ping3[.]maps' "$destination"/retongue_jyutping.*.yaml; then
+  echo "Excluded Cantonese maps data found in the bundle." >&2
+  exit 65
+fi
 for resource in "${opencc_resources[@]}"; do
   cp "$opencc_data_directory/$resource" "$destination/opencc/$resource"
 done
 
-schema_opencc_configs=()
+schema_opencc_configs=(t2hkf.json)
 while IFS= read -r config; do
   [[ -n "$config" ]] && schema_opencc_configs+=("$config")
 done < <(/usr/bin/awk '$1 == "opencc_config:" { print $2 }' \

@@ -1,5 +1,6 @@
 import Foundation
 import RetongueRime
+import RetongueCore
 
 @main
 @MainActor
@@ -140,6 +141,46 @@ struct RetongueRimeChecks {
         _ = input.key(RimeKey.escape)
         precondition(input.state.marked.isEmpty)
         print("Inline selection, undo, focus, shortcuts and stale callbacks passed")
+
+        func check(_ source: InputLanguage, _ code: String, _ expected: String) throws {
+            _ = try input.change(to: .init(source: source, target: .english))
+            type(code)
+            guard input.snapshot?.candidates.first?.text == expected else {
+                fputs("Unexpected first candidate for fixture \(code): \(input.snapshot?.candidates.first?.text ?? "-")\n", stderr)
+                exit(1)
+            }
+            precondition(input.key(32) == .render)
+            precondition(input.state.original == expected && input.state.reading == code)
+            input.clear()
+        }
+        try check(.cantonese, "msaigap", "唔使急")
+        try check(.cantonese, "neihou", "你好")
+        try check(.cantonese, "ngozungmeisikfaan", "我仲未食飯")
+        try check(.cantonese, "gamjathoudungaa", "今日好凍呀")
+        try check(.simplified, "nikanzhebanba", "你看着办吧")
+        try check(.cantonese, "msaigap", "唔使急")
+        try check(.traditional, "ceshi", "測試")
+        try check(.simplified, "ceshi", "测试")
+        type("nihao")
+        let switched = try input.change(to: .init(source: .cantonese, target: .english))
+        precondition(switched == .translate && input.state.original == "你好")
+        input.clear()
+        _ = try input.change(to: .init(source: .simplified, target: .simplified))
+        type("nihao")
+        precondition(input.key(32) == .commit("你好") && input.state.marked.isEmpty)
+        _ = try input.change(to: .init(source: .english, target: .simplified))
+        type("Hello")
+        let old = input.begin()
+        input.receive("Hello\n你好", final: true, revision: old)
+        type(" there!")
+        precondition(input.state.original == "Hello there!" && input.state.reading.isEmpty)
+        let changed = try input.change(to: .init(source: .english, target: .cantonese))
+        precondition(changed == .translate)
+        input.receive("Hello\n过期", final: true, revision: old)
+        precondition(input.state.marked == "Hello there!")
+        let committedOriginal = try input.change(to: .init(source: .english, target: .english))
+        precondition(committedOriginal == .commit("Hello there!") && input.key(65) == .pass)
+        print("Jyutping, traditional, simplified, English, switching and direct commit passed")
 
         let files = try FileManager.default.contentsOfDirectory(atPath: userDataDirectory.path)
         guard !files.contains(where: { $0.hasSuffix(".userdb") }) else {

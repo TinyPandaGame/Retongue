@@ -34,7 +34,8 @@ struct PreviewRow {
     let bounds: NSRect
     let choosing: Bool
 
-    init?(_ state: InlineComposition, snapshot: RimeSnapshot?, maxWidth: CGFloat, dark: Bool) {
+    init?(_ state: InlineComposition, snapshot: RimeSnapshot?, maxWidth: CGFloat, dark: Bool,
+          pair: LanguagePair = LanguagePair()) {
         let colors = Palette(dark: dark)
         palette = colors
         let candidates = snapshot?.candidates ?? []
@@ -108,7 +109,7 @@ struct PreviewRow {
                 guard state.limitReached else { return nil }
                 message = Self.label("原文最多 280 个字符", color: colors.error)
             }
-            add(Self.label("简 → 英", size: 14, color: colors.badgeText, weight: .semibold),
+            add(Self.label(pair.label, size: 14, color: colors.badgeText, weight: .semibold),
                 selected: true, inset: 10, gap: 12)
             let limit = state.full && (state.phase == .translated || state.phase == .translating)
                 ? Self.label("已达 280 字", size: 13, color: colors.secondary) : nil

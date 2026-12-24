@@ -16,6 +16,7 @@ final class RetongueInputController: IMKInputController {
     private var lastValidAnchor: NSRect?
     private let panelController = PreviewPanelController.shared
     private var displayed = ""
+    private var active = false
 
     override init!(server: IMKServer!, delegate: Any!, client inputClient: Any!) {
         super.init(server: server, delegate: delegate, client: inputClient)
@@ -23,14 +24,77 @@ final class RetongueInputController: IMKInputController {
         if let engine = try? AppEnvironment.shared.makeEngine() {
             input = InlineInput(engine: engine)
         }
+        NotificationCenter.default.addObserver(self, selector: #selector(settingsChanged),
+                                               name: TranslationService.changed, object: nil)
     }
 
     override func menu() -> NSMenu! {
         let menu = NSMenu()
-        menu.addItem(withTitle: "简 → 英", action: nil, keyEquivalent: "").isEnabled = false
-        let settings = menu.addItem(withTitle: "Retongue 设置…", action: #selector(openSettings(_:)), keyEquivalent: "")
-        settings.target = self
+        let pair = service.direction
+        func item(_ title: String, action: Selector?, tag: Int = 0, checked: Bool = false) {
+            let entry = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+            entry.target = self
+            entry.tag = tag
+            entry.state = checked ? .on : .off
+        }
+        item("交换方向  \(pair.label)", action: #selector(swapLanguages(_:)))
+        for source in [true, false] {
+            menu.addItem(.separator())
+            for (index, language) in InputLanguage.allCases.enumerated() {
+                let name = source ? "输入 · \(language.name)（\(language.keyboard)）" : "输出 · \(language.name)"
+                item(name, action: #selector(chooseLanguage(_:)), tag: (source ? 10 : 20) + index,
+                     checked: (source ? pair.source : pair.target) == language)
+            }
+        }
+        menu.addItem(.separator())
+        item("Retongue 设置…", action: #selector(openSettings(_:)))
         return menu
+    }
+
+    @objc private func swapLanguages(_ sender: Any?) { service.select(service.direction.swapped) }
+
+    @objc private func chooseLanguage(_ sender: Any?) {
+        // IMKit invokes menu actions with an info dictionary. AppKit can also
+        // send the item directly when this controller is the menu target.
+        let item = (sender as? NSDictionary)?[kIMKCommandMenuItemName] as? NSMenuItem
+        guard let entry = (sender as? NSMenuItem) ?? item,
+              InputLanguage.allCases.indices.contains(entry.tag % 10) else { return }
+        let language = InputLanguage.allCases[entry.tag % 10]
+        var pair = service.direction
+        if entry.tag / 10 == 1 { pair.source = language }
+        else if entry.tag / 10 == 2 { pair.target = language }
+        else { return }
+        service.select(pair)
+    }
+
+    @objc private func settingsChanged() {
+        guard active else { return }
+        if IsSecureEventInputEnabled() { discard(); return }
+        if input?.pair == service.direction {
+            // Do not replay the current composition to a newly chosen endpoint.
+            stop()
+            input?.pauseTranslation()
+            render()
+        } else {
+            syncDirection()
+        }
+    }
+
+    private func syncDirection() {
+        guard let input, input.pair != service.direction else { return }
+        stop()
+        do {
+            let effect = try input.change(to: service.direction)
+            switch effect {
+            case .commit(let text): end(text, in: activeClient)
+            case .translate: translate()
+            default: render()
+            }
+        } catch {
+            // A missing schema must never silently route text as a different language.
+            end(input.finish(original: true), in: activeClient)
+            NSSound.beep()
+        }
     }
 
     @objc func openSettings(_ sender: Any?) {
@@ -40,11 +104,15 @@ final class RetongueInputController: IMKInputController {
 
     override func activateServer(_ sender: Any!) {
         activeClient = sender as? any IMKTextInput
+        active = true
+        if IsSecureEventInputEnabled() { discard(); return }
+        syncDirection()
     }
 
     override func deactivateServer(_ sender: Any!) {
         commitComposition(sender)
         lastValidAnchor = nil
+        active = false
         activeClient = nil
     }
 
@@ -89,10 +157,19 @@ final class RetongueInputController: IMKInputController {
 
     override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
         guard let event, event.type == .keyDown, let input else { return false }
-        if IsSecureEventInputEnabled() { discard(); return false }
+        if IsSecureEventInputEnabled() || SettingsWindow.shared.isEditing { discard(); return false }
         guard let client = (sender as? any IMKTextInput) ?? activeClient else { return false }
         activeClient = client
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        active = true
+        if flags.intersection([.command, .control, .option, .shift]) == [.control, .option],
+           let digit = [29: 0, 18: 1, 19: 2, 20: 3, 21: 4][Int(event.keyCode)],
+           let pair = service.direction.shortcut(digit) {
+            if !event.isARepeat { service.select(pair) }
+            return true
+        }
+        syncDirection()
+        guard input.pair == service.direction else { return false }
         guard flags.isDisjoint(with: [.command, .control, .option]),
               let key = rimeKeyMapping(for: event, modifiers: flags) else {
             commitComposition(sender)
@@ -100,7 +177,10 @@ final class RetongueInputController: IMKInputController {
         }
 
         let previous = input.state.revision
-        switch input.key(key.keyCode, shift: flags.contains(.shift)) {
+        let symbol = event.characters?.utf8.first
+        let rawEnglish = input.pair.source == .english && (32...126).contains(key.keyCode)
+        let code = rawEnglish ? symbol.map(Int32.init) ?? key.keyCode : key.keyCode
+        switch input.key(code, shift: !rawEnglish && flags.contains(.shift)) {
         case .pass:
             if !displayed.isEmpty { commitComposition(sender) }
             return false
@@ -123,6 +203,7 @@ final class RetongueInputController: IMKInputController {
         case .translate:
             translate()
         case .cycle(let direction):
+            if input.pair.localScript { return true }
             if let pair = session?.cached(direction) {
                 let id = input.begin()
                 input.receive(pair, final: true, revision: id)
@@ -140,8 +221,23 @@ final class RetongueInputController: IMKInputController {
         guard let input, activeClient != nil, !input.state.original.isEmpty else { return }
         if IsSecureEventInputEnabled() { discard(); return }
         let revision = input.begin()
+        let pair = input.pair
+        if pair.localScript {
+            if let converted = pair.convertScript(input.state.original) {
+                input.receive(input.state.original + "\n" + converted, final: true, revision: revision)
+            } else {
+                input.fail("本机简繁转换失败", revision: revision)
+            }
+            render()
+            return
+        }
         guard let session, service.hasKey else {
             input.fail("请先在菜单里填写 API key", revision: revision)
+            render()
+            return
+        }
+        if !alternative && !session.setLanguages(pair) {
+            input.fail("不支持这个语言方向", revision: revision)
             render()
             return
         }
@@ -173,7 +269,7 @@ final class RetongueInputController: IMKInputController {
         captureCaretAnchor(client: client)
         guard let anchor = lastValidAnchor else { panelController.hide(owner: self); return }
         panelController.update(owner: self, state: state, snapshot: input.snapshot,
-                               anchor: anchor, windowLevel: client.windowLevel())
+                               anchor: anchor, windowLevel: client.windowLevel(), pair: input.pair)
     }
 
     private func captureCaretAnchor(client: (any IMKTextInput)?) {

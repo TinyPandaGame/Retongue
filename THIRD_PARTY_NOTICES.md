@@ -76,3 +76,15 @@ bundle under `Contents/Resources/ThirdPartyLicenses/`.
 - Included as the `Vendor/rime-essay` Git submodule.
 
 The build copies unmodified Rime YAML and dictionary data into the Chinese input-method bundle. See the `LICENSE` and `AUTHORS` files in each submodule for the full terms and attribution.
+
+## rime-cantonese
+
+Cantonese data by CanCLID (粵語計算語言學基礎建設組) and contributors,
+<https://github.com/rime/rime-cantonese/tree/259f0e48>, licensed under
+[Creative Commons Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/).
+The Retongue Jyutping schema and dictionary are adapted from jyut6ping3.
+The adaptations remove reverse lookup, emoji, tone keys and the maps table,
+and disable user dictionaries. The four selected source dictionaries, essay,
+symbols and Hong Kong conversion data are distributed separately, unmodified.
+The ODbL maps dictionary is excluded. Full terms are provided in
+ThirdPartyLicenses/rime-cantonese-CC-BY-4.0.txt.

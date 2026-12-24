@@ -1,0 +1,46 @@
+# encoding: utf-8
+# Based on jyut6ping3.schema.yaml from rime-cantonese (CC BY 4.0).
+# Modified: reverse lookup, emoji and tone keys removed.
+schema:
+  schema_id: retongue_jyutping
+  name: 粵拼
+  version: "1"
+switches:
+  - name: ascii_mode
+    reset: 0
+    states: [ 粵, 英 ]
+  - name: variants_hk
+    reset: 1
+    states: [ 傳統漢字, 香港傳統漢字 ]
+engine:
+  processors: [ ascii_composer, recognizer, key_binder, speller, punctuator, selector, navigator, express_editor ]
+  segmentors: [ ascii_segmentor, matcher, abc_segmentor, punct_segmentor, fallback_segmentor ]
+  translators: [ punct_translator, script_translator ]
+  filters: [ simplifier@variants_hk, uniquifier ]
+speller:
+  alphabet: zyxwvutsrqponmlkjihgfedcba
+  delimiter: " '"
+  algebra:
+    - derive/^jy?([aeiou])/y$1/
+    - derive/^jyu/ju/
+    - derive/yu(?!ng|k)/y/
+    - derive/(g|k)u(?!ng|k)/$1wu/
+    - derive/eoi(?=\d)/eoy/
+    - derive/eo/oe/
+    - derive/oe/eo/
+    - derive/aa(?=\d)/a/
+    - derive/\d//
+    - abbrev/^([a-z]).+$/$1/
+translator:
+  dictionary: retongue_jyutping
+  enable_user_dict: false
+  spelling_hints: 8
+variants_hk:
+  option_name: variants_hk
+  opencc_config: t2hkf.json
+punctuator:
+  import_preset: symbols_cantonese
+key_binder:
+  import_preset: default
+recognizer:
+  import_preset: default

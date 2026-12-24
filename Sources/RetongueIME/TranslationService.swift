@@ -1,4 +1,5 @@
 import CDsime
+import RetongueCore
 import Foundation
 import Security
 
@@ -59,13 +60,18 @@ private func takeString(_ pointer: UnsafeMutablePointer<CChar>?) -> String {
 final class TranslationService {
     static let shared = TranslationService(persist: true)
     private(set) var settings = ServiceSettings()
-    private(set) var hasKey = false
+    static let changed = Notification.Name("Retongue.translationChanged")
+    private(set) var direction = LanguagePair()
+    private var activeKey = ""
+    private var initialRead: Task<String?, Never>?
+    var hasKey: Bool { !activeKey.isEmpty }
     private var version = 0
     private var engine: OpaquePointer?
     var debounce: UInt32 { ds_engine_debounce_ms(engine) }
 
     init(persist: Bool = false) {
         if persist {
+            direction = .load()
             let path = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
                 .appendingPathComponent("Retongue/config.json")
             engine = ds_engine_new(path.path)
@@ -78,12 +84,17 @@ final class TranslationService {
             settings = config
         }
         if persist {
+            // Keep the active profile available when upgrading a single-service installation.
+            settings.remember()
             let address = settings.base_url
             let generation = version
+            let read = Task.detached { Credentials.load(address) }
+            initialRead = read
             Task { [weak self] in
-                let key = await Task.detached { Credentials.load(address) }.value
-                guard let self, self.version == generation, let key else { return }
-                self.setKey(key)
+                let key = await read.value
+                guard let self, self.version == generation else { return }
+                self.initialRead = nil
+                if let key { self.setKey(key) }
             }
         }
     }
@@ -91,10 +102,32 @@ final class TranslationService {
     deinit { ds_engine_free(engine) }
 
     private func setKey(_ key: String) {
-        hasKey = ds_engine_set_api_key(engine, key) == DS_OK && !key.isEmpty
+        activeKey = ds_engine_set_api_key(engine, key) == DS_OK ? key : ""
     }
 
-    func apply(_ config: ServiceSettings, key: String, save: Bool) -> String? {
+    func savedKey(for address: String) async -> String? {
+        guard !address.isEmpty else { return nil }
+        if address == settings.base_url {
+            if hasKey { return activeKey }
+            if let initialRead { return await initialRead.value }
+        }
+        return await Task.detached { Credentials.load(address) }.value
+    }
+
+    func select(_ pair: LanguagePair) {
+        guard direction != pair else { return }
+        direction = pair
+        pair.save()
+        NotificationCenter.default.post(name: Self.changed, object: self)
+    }
+
+    func apply(_ config: ServiceSettings, key: String, save: Bool, pair: LanguagePair? = nil) -> String? {
+        let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty, !key.contains("\0") else { return "请填写当前服务的 API key" }
+        if [key, activeKey].contains(where: { secret in
+            !secret.isEmpty && (config.model == secret || (secret.count >= 8 &&
+                (config.model.contains(secret) || config.base_url.contains(secret))))
+        }) { return "请将 API key 只填在密钥栏，服务地址和模型会保存在本机配置中" }
         guard let engine, let encoded = try? JSONEncoder().encode(config) else { return "翻译服务初始化失败" }
         let json = String(decoding: encoded, as: UTF8.self)
         // Validate with a memory-only engine before changing a saved credential.
@@ -103,11 +136,19 @@ final class TranslationService {
         guard ds_engine_set_config_json(check, json) == DS_OK else {
             return "请输入有效的 HTTPS 服务地址和模型名称"
         }
-        if save && !Credentials.store(key, for: config.base_url) { return "无法写入钥匙串，请检查访问权限" }
+        if save && (config.base_url != settings.base_url || activeKey != key)
+            && !Credentials.store(key, for: config.base_url) { return "无法写入钥匙串，请检查访问权限" }
         guard ds_engine_set_config_json(engine, json) == DS_OK else { return "无法写入配置" }
         version += 1
+        initialRead = nil
         settings = config
         setKey(key)
+        if let pair { direction = pair }
+        if save {
+            config.remember()
+            direction.save()
+            NotificationCenter.default.post(name: Self.changed, object: self)
+        }
         return nil
     }
 
@@ -141,10 +182,15 @@ final class TranslationSession {
     fileprivate init(handle: OpaquePointer, owner: TranslationService) {
         self.handle = handle
         self.owner = owner
-        ds_session_set_languages(handle, "zh-Hans", "en")
+        _ = setLanguages(owner.direction)
     }
 
     deinit { ds_session_free(handle) }
+
+    func setLanguages(_ pair: LanguagePair) -> Bool {
+        active = 0
+        return ds_session_set_languages(handle, pair.source.rawValue, pair.target.rawValue) == DS_OK
+    }
 
     func reset() {
         active = 0

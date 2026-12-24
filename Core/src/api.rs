@@ -280,6 +280,9 @@ mod tests {
             (Mandarin, Cantonese, "Pinyin", "Hong Kong"),
             (Cantonese, English, "Jyutping", "American"),
             (Cantonese, Mandarin, "Jyutping", "mainland"),
+            (English, Traditional, "English", "Traditional"),
+            (Traditional, English, "Traditional", "American"),
+            (English, Cantonese, "English", "Hong Kong"),
         ] {
             src.from = a;
             src.to = b;

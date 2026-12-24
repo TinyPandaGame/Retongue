@@ -66,7 +66,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "RetongueRimeChecks",
-            dependencies: ["RetongueRime"]
+            dependencies: ["RetongueRime", "RetongueCore"]
         ),
         .executableTarget(
             name: "RetongueTranslationChecks",

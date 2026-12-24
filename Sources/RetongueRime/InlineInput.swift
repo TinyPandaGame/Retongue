@@ -10,11 +10,38 @@ public final class InlineInput {
     private let engine: RimeEngine
     public private(set) var snapshot: RimeSnapshot?
     public private(set) var state = InlineComposition()
+    public private(set) var pair = LanguagePair()
+
+    /// Resolve the old schema's selection before changing the Rime session.
+    public func change(to newPair: LanguagePair) throws -> Effect {
+        guard pair != newPair else { return .render }
+        if pair.source != newPair.source {
+            resolve()
+            switch newPair.source {
+            case .simplified: try engine.selectSchema("luna_pinyin_simp")
+            case .traditional: try engine.selectSchema("luna_pinyin")
+            case .cantonese: try engine.selectSchema("retongue_jyutping")
+            case .english: engine.clear()
+            }
+        }
+        pair = newPair
+        if state.phase == .choosing { return .render }
+        state.restore()
+        guard !state.original.isEmpty else { return .render }
+        if pair.direct { return finish(original: true).map(Effect.commit) ?? .render }
+        return .translate
+    }
 
     public init(engine: RimeEngine) { self.engine = engine }
+    public func pauseTranslation() {
+        if state.phase != .choosing { state.restore() }
+    }
+
     public func begin() -> UInt64 { state.begin() }
     public func receive(_ pair: String, final: Bool, revision: UInt64) {
-        state.receive(pair, final: final, revision: revision)
+        guard state.revision == revision else { return }
+        let result = self.pair.preview(pair, original: state.original)
+        state.receive(result, final: final, revision: revision)
     }
     public func fail(_ message: String, revision: UInt64) {
         state.fail(message, revision: revision)
@@ -54,6 +81,23 @@ public final class InlineInput {
     }
 
     public func key(_ code: Int32, shift: Bool = false) -> Effect {
+        if pair.source == .english {
+            if pair.direct { return .pass }
+            if (32...126).contains(code) {
+                if code == 32 && state.phase == .idle { return .pass }
+                let scalar = shift && (97...122).contains(code) ? code - 32 : code
+                state.select(String(UnicodeScalar(UInt32(scalar))!), reading: "")
+                return .render
+            }
+        }
+        let effect = composeKey(code, shift: shift)
+        if pair.direct && state.phase != .choosing && !state.original.isEmpty {
+            return finish(original: true).map(Effect.commit) ?? .render
+        }
+        return effect
+    }
+
+    private func composeKey(_ code: Int32, shift: Bool) -> Effect {
         let choosing = state.phase == .choosing
         let idle = state.phase == .idle
         switch code {

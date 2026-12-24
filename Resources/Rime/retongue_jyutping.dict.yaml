@@ -1,0 +1,13 @@
+# encoding: utf-8
+# Based on jyut6ping3.dict.yaml from rime-cantonese (CC BY 4.0). Modified: maps table removed.
+---
+name: retongue_jyutping
+version: "1"
+sort: by_weight
+vocabulary: essay-cantonese
+import_tables:
+  - jyut6ping3.chars
+  - jyut6ping3.words
+  - jyut6ping3.phrase
+  - jyut6ping3.lettered
+...
