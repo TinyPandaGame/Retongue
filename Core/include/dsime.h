@@ -1,0 +1,183 @@
+/*
+ * dsime.h — C ABI for the Retongue translation engine (Rust crate `dsime`).
+ *
+ * Stable interface shared by every platform frontend (macOS IMKit, Windows TSF).
+ * All strings are UTF-8, NUL-terminated. Pointers returned by the library that
+ * are documented as "caller frees" MUST be released with ds_string_free().
+ *
+ * Threading: ds_session_convert() is non-blocking. The result callback is
+ * invoked from a background worker thread; marshal to your UI thread before
+ * touching composition state. Calls into a single DsSession from multiple
+ * threads must be externally serialized. DsEngine is internally synchronized
+ * and may be shared by many sessions.
+ */
+#ifndef DSIME_H
+#define DSIME_H
+
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct DsEngine DsEngine;
+typedef struct DsSession DsSession;
+
+/* status codes passed to DsConvertCallback */
+#define DS_OK            0
+#define DS_ERR_NETWORK   1
+#define DS_ERR_AUTH      2
+#define DS_ERR_API       3
+#define DS_ERR_CANCELLED 4
+#define DS_ERR_CONFIG    5
+#define DS_ERR_INTERNAL  6
+
+/*
+ * Result callback.
+ *   user_data : the pointer passed to ds_session_convert.
+ *   request_id: the id returned by ds_session_convert.
+ *   status    : DS_OK or a DS_ERR_* code.
+ *   text_utf8 : on DS_OK, the corrected source, LF, and translation (same-language: original only); on error, a human
+ *               readable message (may be NULL). Valid ONLY during the call —
+ *               copy it if you need it later.
+ * The callback runs on a worker thread. It must not call back into the same
+ * DsSession synchronously; hop to your UI thread first.
+ */
+typedef void (*DsConvertCallback)(void *user_data,
+                                  uint64_t request_id,
+                                  int32_t status,
+                                  const char *text_utf8);
+
+/*
+ * Streaming result callback (see ds_session_convert_stream).
+ *   is_final == 0 : a PARTIAL update. status is DS_OK and text_utf8 is the
+ *                   corrected source, LF, and cumulative translation — replace your pre-edit with
+ *                   it. Fires zero or more times. Do NOT release per-request
+ *                   resources here.
+ *   is_final == 1 : the TERMINAL outcome. On DS_OK, text_utf8 is the final
+ *                   (sanitized) sentence; on a DS_ERR_* status it is a message.
+ *                   Fires EXACTLY ONCE and is always the last call for a given
+ *                   request_id — release per-request resources here.
+ * text_utf8 is valid ONLY during the call; copy it if needed. Runs on a worker
+ * thread — hop to your UI thread before touching composition state.
+ */
+typedef void (*DsStreamCallback)(void *user_data,
+                                 uint64_t request_id,
+                                 int32_t status,
+                                 int32_t is_final,
+                                 const char *text_utf8);
+
+/* ---- Engine lifecycle ---------------------------------------------------- */
+
+/* Create an engine. config_path may be NULL for memory-only settings.
+ * Returns NULL on fatal error (see ds_last_error). */
+DsEngine *ds_engine_new(const char *config_path);
+void      ds_engine_free(DsEngine *engine);
+
+/* Re-read the config file from disk. Returns DS_OK or DS_ERR_CONFIG. */
+int32_t   ds_engine_reload_config(DsEngine *engine);
+
+/* Current configuration as a JSON object string. Caller frees. */
+char     *ds_engine_get_config_json(DsEngine *engine);
+
+/* Replace configuration from a JSON object string and persist it to disk.
+ * Returns DS_OK or DS_ERR_CONFIG (see ds_last_error for details). */
+int32_t   ds_engine_set_config_json(DsEngine *engine, const char *json_utf8);
+
+/* The configured config file path (caller frees). */
+char     *ds_engine_config_path(DsEngine *engine);
+
+/* Credentials stay in memory. An empty key clears the credential.
+ * Changing the service address clears any existing credential. */
+int32_t ds_engine_set_api_key(DsEngine *engine, const char *key);
+
+/* Compatibility only. Training is disabled. */
+int32_t ds_engine_learn(DsEngine *engine, const char *input, const char *output);
+
+/* ---- Session lifecycle --------------------------------------------------- */
+
+DsSession *ds_session_new(DsEngine *engine);
+void       ds_session_free(DsSession *session);
+
+/* Both setters return DS_OK or DS_ERR_CONFIG and invalidate previous work.
+ * Source: zh-Hans, yue-Hant-HK. Target: either source tag or en. */
+int32_t ds_session_set_languages(DsSession *session, const char *source, const char *target);
+int32_t ds_session_set_source(DsSession *session, const char *text, const char *reading);
+
+/* Legacy setter supplies text without a reading. Caller frees getter results. */
+void ds_session_set_input(DsSession *session, const char *text);
+char *ds_session_get_input(DsSession *session);
+/* Compatibility only. Always returns an allocated empty string. */
+char *ds_session_speculate(DsSession *session);
+
+/* Kick off async conversion of the current buffer. Cancels any previous
+ * in-flight request for this session. Returns a monotonic request id, or 0 if
+ * the buffer is empty (callback is not invoked in that case).
+ *
+ * EXACTLY-ONCE: for every call that returns a non-zero id, `callback` is
+ * invoked exactly once, on a worker thread. If a newer request (or a cancel /
+ * reset) supersedes this one before it finishes, the callback still fires, with
+ * status DS_ERR_CANCELLED. This lets the frontend safely tie per-request
+ * resources (e.g. a retained context pointer) to the callback. */
+uint64_t   ds_session_convert(DsSession *session,
+                              DsConvertCallback callback,
+                              void *user_data);
+
+/* Like ds_session_convert, but streams the conversion: `callback` fires with
+ * is_final=0 for each partial (cumulative) update as tokens arrive, then exactly
+ * once with is_final=1 for the terminal outcome. Lowers perceived latency by
+ * filling the pre-edit incrementally. Same supersession semantics: a newer
+ * request makes this one's terminal call status DS_ERR_CANCELLED, and stale
+ * partials are suppressed. Honors the `stream` config flag (when false, no
+ * partials fire — only the single terminal call). Ignore callbacks whose request id is no longer current. Returns a request id, or 0 if
+ * the buffer is empty. Tie per-request resources to the is_final=1 call. */
+uint64_t   ds_session_convert_stream(DsSession *session,
+                                     DsStreamCallback callback,
+                                     void *user_data);
+
+/* ---- Candidate cycling (up/down) ---------------------------------------- */
+/* Move to another already-fetched candidate for the current buffer and return it
+ * (caller frees, never NULL). direction > 0 -> NEXT candidate; direction < 0 ->
+ * PREVIOUS. Returns "" when there is none in that direction: up past the primary
+ * conversion, or down past the last cached candidate — in the down case the
+ * frontend should then call ds_session_regenerate to fetch a fresh one.
+ * Synchronous and cheap (consults only the cache, never the network). The set is
+ * replaced whenever a new conversion completes for changed input. */
+char      *ds_session_candidate_cached(DsSession *session, int32_t direction);
+
+/* Ask the provider for a DIFFERENT conversion of the current buffer, avoiding
+ * every candidate already shown, and append it so ds_session_candidate_cached can
+ * revisit it. Same streaming callback contract and supersession semantics as
+ * ds_session_convert_stream; returns a request id, or 0 if the buffer is empty.
+ * Call this when the user asks for another candidate (down) and the cache is
+ * exhausted. */
+uint64_t   ds_session_regenerate(DsSession *session,
+                                 DsStreamCallback callback,
+                                 void *user_data);
+
+/* Cancel any in-flight request (its callback fires with DS_ERR_CANCELLED). */
+void       ds_session_cancel(DsSession *session);
+
+/* Clear the buffer and cancel in-flight work (call after commit / escape). */
+void       ds_session_reset(DsSession *session);
+
+/* Returns 1 at 280 source characters. */
+int32_t    ds_session_context_full(DsSession *session);
+
+/* ---- Utilities ----------------------------------------------------------- */
+
+/* The configured idle debounce in milliseconds the frontend should wait after
+ * the last keystroke before calling ds_session_convert. */
+uint32_t   ds_engine_debounce_ms(DsEngine *engine);
+
+void        ds_string_free(char *s);
+const char *ds_last_error(void); /* thread-local last error, never NULL */
+
+/* SemVer of the core library (static string, do not free). */
+const char *ds_version(void);
+
+#ifdef __cplusplus
+} /* extern "C" */
+#endif
+
+#endif /* DSIME_H */

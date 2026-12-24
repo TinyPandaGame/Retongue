@@ -1,0 +1,24 @@
+[package]
+name = "dsime"
+version = "0.2.0"
+edition = "2021"
+description = "Retongue translation core"
+license = "MIT"
+
+[lib]
+name = "dsime"
+# cdylib: dynamic lib for the platform frontends to link against.
+# staticlib: optional static linking. rlib: for the in-crate tests / examples.
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "macros"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls", "system-proxy"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+lto = true
+codegen-units = 1
+# Let the embedding application's linker strip the final binary.
+strip = false
