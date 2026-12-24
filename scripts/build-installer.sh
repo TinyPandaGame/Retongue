@@ -28,9 +28,7 @@ fi
 
 package_version=$(/usr/libexec/PlistBuddy \
   -c 'Print :CFBundleShortVersionString' "$project_dir/Resources/Info.plist")
-bundle_version=$(/usr/libexec/PlistBuddy \
-  -c 'Print :CFBundleVersion' "$project_dir/Resources/Info.plist")
-full_version="${package_version}.${bundle_version}"
+full_version="$package_version"
 
 if [[ "$app_sign_identity" == "-" && -z "$installer_sign_identity" ]]; then
   signature_suffix=-unsigned
@@ -112,6 +110,7 @@ fi
 
 component_package="$work_dir/Retongue-input-methods.pkg"
 pkgbuild \
+  --min-os-version 13.0 --compression latest \
   --root "$payload_root" \
   --component-plist "$component_plist" \
   --identifier com.tinypanda.pkg.Retongue.input-methods \
@@ -157,6 +156,9 @@ test "$(xmllint --xpath 'string(//os-version/@min)' "$distribution")" = 13.0
 test -f "$work_dir/expanded/Retongue-input-methods.pkg/Scripts/postinstall"
 
 package_info="$work_dir/expanded/Retongue-input-methods.pkg/PackageInfo"
+test "$(xmllint --xpath 'string(/pkg-info/@minimumSystemVersion)' "$package_info")" = 13.0
+python3 "$project_dir/scripts/check-install-dictionaries.py" \
+  "$work_dir/expanded/Retongue-input-methods.pkg/Scripts/postinstall"
 package_relocatable=$(/usr/bin/xmllint \
   --xpath 'string(/pkg-info/@relocatable)' "$package_info")
 if [[ "$package_relocatable" != false ]]; then
@@ -187,6 +189,7 @@ if [[ -n "$notarytool_profile" ]]; then
     echo "Notarization requires CODE_SIGN_IDENTITY and INSTALLER_SIGN_IDENTITY." >&2
     exit 64
   fi
+  echo "Submitting PKG SHA-256 $(/usr/bin/shasum -a 256 "$staged_package" | cut -d ' ' -f1)"
   /usr/bin/xcrun notarytool submit "$staged_package" \
     --keychain-profile "$notarytool_profile" --wait
   /usr/bin/xcrun stapler staple "$staged_package"

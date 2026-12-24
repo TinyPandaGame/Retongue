@@ -31,11 +31,12 @@ struct PreviewRow {
 
     let palette: Palette
     let items: [Item]
+    let spinnerFrame: NSRect?
     let bounds: NSRect
     let choosing: Bool
 
     init?(_ state: InlineComposition, snapshot: RimeSnapshot?, maxWidth: CGFloat, dark: Bool,
-          pair: LanguagePair = LanguagePair()) {
+          pair: LanguagePair = LanguagePair(), notice: String? = nil) {
         let colors = Palette(dark: dark)
         palette = colors
         let candidates = snapshot?.candidates ?? []
@@ -51,6 +52,7 @@ struct PreviewRow {
         }
 
         if choosing {
+            spinnerFrame = nil
             // Short candidates keep their natural width. Divide only the space
             // left over among long candidates, including the last one on the page.
             let titles = candidates.map { Self.label($0.text, size: 16, color: colors.text, weight: .medium) }
@@ -111,10 +113,24 @@ struct PreviewRow {
             }
             add(Self.label(pair.label, size: 14, color: colors.badgeText, weight: .semibold),
                 selected: true, inset: 10, gap: 12)
+            // Streaming stays in .translating after the first usable result.
+            if state.phase == .translating, state.corrected == nil, !pair.direct, !pair.localScript {
+                let frame = NSRect(x: x, y: 14, width: 16, height: 16)
+                spinnerFrame = frame
+                x = frame.maxX + 6
+            } else {
+                spinnerFrame = nil
+            }
             let limit = state.full && (state.phase == .translated || state.phase == .translating)
                 ? Self.label("已达 280 字", size: 13, color: colors.secondary) : nil
             let tail = limit.map { ceil($0.size().width) + 12 } ?? 0
-            add(Self.fit(message, width: width - x - tail - 14, focus: focus),
+            let visible = NSMutableAttributedString()
+            if let notice, !pair.canUseWithoutKey {
+                visible.append(Self.label(notice + "  ·  ", size: 13, color: colors.secondary))
+                focus = focus.map { $0 + visible.string.count }
+            }
+            visible.append(message)
+            add(Self.fit(visible, width: width - x - tail - 14, focus: focus),
                 selected: false, inset: 0, gap: 12)
             if let limit { add(limit, selected: false, inset: 0, gap: 0) }
         }

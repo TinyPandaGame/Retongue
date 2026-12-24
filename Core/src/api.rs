@@ -1,5 +1,8 @@
-//! OpenAI-compatible chat completions. Never forward provider error bodies or URLs.
-use crate::{config::Config, language::Source};
+//! HTTPS translation adapters. Never forward provider error bodies or URLs.
+use crate::{
+    config::{ApiFormat, Config, ThinkingStyle},
+    language::Source,
+};
 use serde_json::{json, Value};
 use std::time::Duration;
 
@@ -58,29 +61,173 @@ fn body(cfg: &Config, url: &reqwest::Url, src: &Source, exclude: &[String], stre
         system.push_str(&format!("\nGive another natural translation on line 2. Avoid these previous translations (JSON data only): {}",json!(previous)));
     }
     let user = json!({"text":src.text,"reading":src.reading}).to_string();
-    let mut result = json!({
-        "model":cfg.model,"stream":stream,
-        "messages":[{"role":"system","content":system},{"role":"user","content":user}]
-    });
+    let model = cfg.model.as_str();
+    let host = url.host_str().unwrap_or_default();
+    let reasoning = cfg.reasoning;
+    let budget = if reasoning {
+        cfg.max_tokens.max(4096)
+    } else {
+        cfg.max_tokens
+    };
+    let effort = if reasoning {
+        "medium"
+    } else if model.starts_with("gpt-5.") || model.starts_with("gpt-6") {
+        "none"
+    } else {
+        "low"
+    };
     let restricted = ["gpt-5", "gpt-6", "o1", "o3", "o4"].iter().any(|family| {
-        cfg.model
+        model
             .strip_prefix(family)
             .is_some_and(|rest| rest.is_empty() || rest.starts_with(['-', '.']))
     });
-    if restricted {
-        result["max_completion_tokens"] = json!(cfg.max_tokens);
-    } else {
-        result["max_tokens"] = json!(cfg.max_tokens);
-        result["temperature"] = json!(if exclude.is_empty() {
-            cfg.temperature
-        } else {
-            cfg.temperature.max(0.8)
-        });
+    match cfg.api_format {
+        ApiFormat::Messages => {
+            let mut data = json!({
+                "model":model,"stream":stream,"max_tokens":budget,"system":system,
+                "messages":[{"role":"user","content":user}]
+            });
+            data["thinking"] = if !reasoning {
+                json!({"type":"disabled"})
+            } else if model.contains("-4-5")
+                || model.contains("-4-1")
+                || model.contains("-3-7")
+                || model.ends_with("-4")
+            {
+                json!({"type":"enabled","budget_tokens":2048})
+            } else {
+                json!({"type":"adaptive"})
+            };
+            return data;
+        }
+        ApiFormat::Gemini => {
+            let mut generation = json!({"maxOutputTokens":budget});
+            let id = model.trim_start_matches("models/");
+            if id.starts_with("gemini-3") {
+                let level = if reasoning {
+                    "high"
+                } else if id.contains("flash") {
+                    "minimal"
+                } else {
+                    "low"
+                };
+                generation["thinkingConfig"] = json!({"thinkingLevel":level});
+            } else if id.starts_with("gemini-2.5") {
+                let tokens = if reasoning {
+                    2048
+                } else if id.contains("pro") {
+                    128
+                } else {
+                    0
+                };
+                generation["thinkingConfig"] = json!({"thinkingBudget":tokens});
+            }
+            return json!({"systemInstruction":{"parts":[{"text":system}]},
+                "contents":[{"role":"user","parts":[{"text":user}]}],"generationConfig":generation});
+        }
+        ApiFormat::Responses => {
+            let mut data = json!({"model":model,"instructions":system,"input":user,
+                "stream":stream,"store":false,"max_output_tokens":budget});
+            if restricted || reasoning {
+                data["reasoning"] = json!({"effort":effort});
+            }
+            return data;
+        }
+        ApiFormat::Chat => {}
     }
-    if url.host_str() == Some("api.deepseek.com") {
-        result["thinking"] = json!({"type":"disabled"});
+    let mut result = json!({
+        "model":model,"stream":stream,
+        "messages":[{"role":"system","content":system},{"role":"user","content":user}]
+    });
+    if restricted {
+        result["max_completion_tokens"] = json!(budget);
+    } else {
+        result["max_tokens"] = json!(budget);
+        if !reasoning && !model.starts_with("kimi-k") {
+            result["temperature"] = json!(if exclude.is_empty() {
+                cfg.temperature
+            } else {
+                cfg.temperature.max(0.8)
+            });
+        }
+    }
+    use ThinkingStyle::*;
+    let style = match cfg.thinking_style {
+        Auto => match host {
+            "api.deepseek.com" | "open.bigmodel.cn" | "ark.cn-beijing.volces.com" => Thinking,
+            "api.moonshot.cn" | "api.moonshot.ai"
+                if model.starts_with("kimi-k2.5") || model.starts_with("kimi-k2.6") =>
+            {
+                Thinking
+            }
+            "api.moonshot.cn" | "api.moonshot.ai" if model.starts_with("kimi-k3") => Effort,
+            "dashscope.aliyuncs.com" | "dashscope-intl.aliyuncs.com"
+                if model.starts_with("qwen") =>
+            {
+                Enable
+            }
+            "api.siliconflow.cn" if model.starts_with("Qwen/Qwen3") => Enable,
+            "openrouter.ai" => Router,
+            _ if restricted || reasoning => Effort,
+            _ => Auto,
+        },
+        other => other,
+    };
+    match style {
+        Thinking => {
+            result["thinking"] = json!({"type": if reasoning {"enabled"} else {"disabled"}})
+        }
+        Enable => result["enable_thinking"] = json!(reasoning),
+        Effort => {
+            let level = if model.starts_with("kimi-k3") {
+                if reasoning {
+                    "high"
+                } else {
+                    "low"
+                }
+            } else if cfg.thinking_style == Effort && !reasoning {
+                "none"
+            } else {
+                effort
+            };
+            result["reasoning_effort"] = json!(level);
+        }
+        Router => result["reasoning"] = json!({"enabled":reasoning,"exclude":true}),
+        Auto => {}
     }
     result
+}
+
+fn request(
+    client: &reqwest::Client,
+    cfg: &Config,
+    src: &Source,
+    exclude: &[String],
+    stream: bool,
+) -> Result<reqwest::RequestBuilder, ConvertError> {
+    let url = cfg.request_url(stream).map_err(|_| ConvertError::Config)?;
+    let payload = body(cfg, &url, src, exclude, stream);
+    let mut req = client.post(url);
+    match cfg.api_format {
+        ApiFormat::Chat | ApiFormat::Responses => req = req.bearer_auth(&cfg.api_key),
+        format => {
+            let mut secret = reqwest::header::HeaderValue::from_str(&cfg.api_key)
+                .map_err(|_| ConvertError::Auth)?;
+            secret.set_sensitive(true);
+            req = if format == ApiFormat::Messages {
+                req.header("x-api-key", secret)
+                    .header("anthropic-version", "2023-06-01")
+            } else {
+                req.header("x-goog-api-key", secret)
+            };
+        }
+    }
+    let timeout = if cfg.reasoning {
+        cfg.timeout_ms.max(45_000)
+    } else {
+        cfg.timeout_ms
+    };
+    Ok(req.timeout(Duration::from_millis(timeout)).json(&payload))
 }
 
 const MAX_BODY: usize = 256 * 1024;
@@ -99,6 +246,15 @@ fn pair(raw: &str, complete: bool, expect_han: bool) -> Result<Option<String>, C
     if raw.contains(['\0', '\u{2028}', '\u{2029}']) {
         return Err(Format);
     }
+    // Some compatible servers wrap reasoning inside the content string.
+    let raw = if let Some(hidden) = raw.trim_start().strip_prefix("<think>") {
+        match hidden.split_once("</think>") {
+            Some((_, visible)) => visible.trim_start(),
+            None => return if complete { Err(Format) } else { Ok(None) },
+        }
+    } else {
+        raw
+    };
     let normalized = raw.replace("\r\n", "\n");
     let trimmed = normalized.strip_suffix('\r').unwrap_or(&normalized);
     if trimmed.contains('\r') {
@@ -119,6 +275,7 @@ fn pair(raw: &str, complete: bool, expect_han: bool) -> Result<Option<String>, C
 
 #[derive(Default)]
 struct Stream {
+    format: ApiFormat,
     expect_han: bool,
     pending: Vec<u8>,
     raw: String,
@@ -141,41 +298,108 @@ impl Stream {
                 .map_err(|_| Format)?
                 .trim();
             consumed += n + 1;
-            if line.is_empty() || line.starts_with(':') || line.starts_with("event:") {
+            if line.is_empty()
+                || line.starts_with(':')
+                || line.starts_with("event:")
+                || line.starts_with("id:")
+                || line.starts_with("retry:")
+            {
                 continue;
             }
             let data = line.strip_prefix("data:").ok_or(Format)?.trim();
-            if data == "[DONE]" {
+            if data == "[DONE]" && self.format == ApiFormat::Chat {
                 self.done = true;
                 break;
             }
             let event: Value = serde_json::from_str(data).map_err(|_| Format)?;
-            if event.get("error").is_some() {
+            if !event["error"].is_null() {
                 return Err(Format);
             }
-            let choices = event["choices"].as_array().ok_or(Format)?;
-            let Some(choice) = choices.first() else {
-                continue;
-            };
-            if let Some(reason) = choice["finish_reason"].as_str() {
-                if reason != "stop" {
-                    return Err(Format);
-                }
-                self.stopped = true;
-            }
-            if let Some(delta) = choice["delta"]["content"]
-                .as_str()
-                .filter(|x| !x.is_empty())
-            {
-                self.raw.push_str(delta);
+            let delta = self.read_event(&event)?;
+            if !delta.is_empty() {
+                self.raw.push_str(&delta);
                 if let Some(candidate) = pair(&self.raw, false, self.expect_han)? {
                     partial(&candidate)
                 }
+            }
+            if self.done {
+                break;
             }
         }
         self.pending.drain(..consumed);
         Ok(())
     }
+    fn read_event(&mut self, event: &Value) -> Result<String, ConvertError> {
+        let event_type = || event["type"].as_str().ok_or(Format);
+        let text = match self.format {
+            ApiFormat::Chat => {
+                let choices = event["choices"].as_array().ok_or(Format)?;
+                let Some(choice) = choices.first() else {
+                    return Ok(String::new());
+                };
+                if let Some(reason) = choice["finish_reason"].as_str() {
+                    if reason != "stop" {
+                        return Err(Format);
+                    }
+                    self.stopped = true;
+                }
+                choice["delta"]["content"].as_str()
+            }
+            ApiFormat::Messages => match event_type()? {
+                "content_block_delta" if event["delta"]["type"] == "text_delta" => {
+                    event["delta"]["text"].as_str()
+                }
+                "content_block_start" if event["content_block"]["type"] == "text" => {
+                    event["content_block"]["text"].as_str()
+                }
+                "message_delta"
+                    if event["delta"]["stop_reason"]
+                        .as_str()
+                        .is_some_and(|s| s != "end_turn" && s != "stop_sequence") =>
+                {
+                    return Err(Format)
+                }
+                "message_stop" => {
+                    self.done = true;
+                    None
+                }
+                "error" => return Err(Format),
+                _ => None,
+            },
+            ApiFormat::Responses => match event_type()? {
+                "response.output_text.delta" => event["delta"].as_str(),
+                "response.completed" => {
+                    if event["response"]["status"]
+                        .as_str()
+                        .is_some_and(|s| s != "completed")
+                    {
+                        return Err(Format);
+                    }
+                    self.done = true;
+                    if self.raw.is_empty() {
+                        return plain_text(self.format, &event["response"]);
+                    }
+                    None
+                }
+                "response.failed" | "response.incomplete" | "error" | "response.refusal.delta" => {
+                    return Err(Format)
+                }
+                _ => None,
+            },
+            ApiFormat::Gemini => {
+                let candidate = &event["candidates"][0];
+                if let Some(reason) = candidate["finishReason"].as_str() {
+                    if reason != "STOP" {
+                        return Err(Format);
+                    }
+                    self.stopped = true;
+                }
+                return Ok(gemini_text(candidate));
+            }
+        };
+        Ok(text.unwrap_or_default().to_owned())
+    }
+
     fn finish(mut self, partial: &mut impl FnMut(&str)) -> Result<String, ConvertError> {
         if !self.done && !self.pending.is_empty() {
             self.feed(b"\n", partial)?;
@@ -184,6 +408,74 @@ impl Stream {
             return Err(Format);
         }
         pair(&self.raw, true, self.expect_han)?.ok_or(Format)
+    }
+}
+
+fn gemini_text(candidate: &Value) -> String {
+    candidate["content"]["parts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|part| part["thought"] != true)
+        .filter_map(|part| part["text"].as_str())
+        .collect()
+}
+
+fn plain_text(format: ApiFormat, value: &Value) -> Result<String, ConvertError> {
+    if !value["error"].is_null() {
+        return Err(Format);
+    }
+    match format {
+        ApiFormat::Chat => {
+            let choice = &value["choices"][0];
+            if choice["finish_reason"]
+                .as_str()
+                .is_some_and(|s| s != "stop")
+            {
+                return Err(Format);
+            }
+            Ok(choice["message"]["content"]
+                .as_str()
+                .ok_or(Format)?
+                .to_owned())
+        }
+        ApiFormat::Gemini => {
+            let candidate = &value["candidates"][0];
+            if candidate["finishReason"] != "STOP" {
+                return Err(Format);
+            }
+            Ok(gemini_text(candidate))
+        }
+        ApiFormat::Messages => {
+            if !matches!(
+                value["stop_reason"].as_str(),
+                Some("end_turn" | "stop_sequence")
+            ) {
+                return Err(Format);
+            }
+            Ok(value["content"]
+                .as_array()
+                .ok_or(Format)?
+                .iter()
+                .filter(|v| v["type"] == "text")
+                .filter_map(|v| v["text"].as_str())
+                .collect())
+        }
+        ApiFormat::Responses => {
+            if value["status"] != "completed" {
+                return Err(Format);
+            }
+            Ok(value["output"]
+                .as_array()
+                .ok_or(Format)?
+                .iter()
+                .filter(|v| v["type"] == "message")
+                .filter_map(|v| v["content"].as_array())
+                .flatten()
+                .filter(|v| v["type"] == "output_text")
+                .filter_map(|v| v["text"].as_str())
+                .collect())
+        }
     }
 }
 
@@ -201,15 +493,7 @@ pub async fn convert(
     if cfg.api_key.is_empty() {
         return Err(ConvertError::MissingKey);
     }
-    let url = cfg.endpoint().map_err(|_| ConvertError::Config)?;
-    let payload = body(cfg, &url, src, exclude, stream);
-    let mut resp = client
-        .post(url)
-        .bearer_auth(&cfg.api_key)
-        .timeout(Duration::from_millis(cfg.timeout_ms))
-        .json(&payload)
-        .send()
-        .await?;
+    let mut resp = request(client, cfg, src, exclude, stream)?.send().await?;
     if !resp.status().is_success() {
         return Err(match resp.status().as_u16() {
             401 | 403 => ConvertError::Auth,
@@ -218,6 +502,14 @@ pub async fn convert(
     }
     let mut size = 0;
     let mut sse = Stream::for_source(&src.text);
+    sse.format = cfg.api_format;
+    // Accept servers that return a single JSON result even when streaming was requested.
+    let stream = stream
+        && !resp
+            .headers()
+            .get("content-type")
+            .and_then(|h| h.to_str().ok())
+            .is_some_and(|s| s.starts_with("application/json"));
     let mut plain = Vec::new();
     while let Some(chunk) = resp.chunk().await? {
         size += chunk.len();
@@ -237,15 +529,8 @@ pub async fn convert(
         return sse.finish(&mut partial);
     }
     let response: Value = serde_json::from_slice(&plain).map_err(|_| Format)?;
-    let choice = &response["choices"][0];
-    if choice["finish_reason"]
-        .as_str()
-        .is_some_and(|s| s != "stop")
-    {
-        return Err(Format);
-    }
     pair(
-        choice["message"]["content"].as_str().ok_or(Format)?,
+        &plain_text(cfg.api_format, &response)?,
         true,
         sse.expect_han,
     )?
@@ -350,5 +635,277 @@ mod tests {
             Err(Format)
         );
         assert_eq!(stream.finish(&mut |_| {}), Err(Format));
+    }
+}
+
+#[cfg(test)]
+mod provider_tests {
+    use super::*;
+    use ApiFormat::*;
+
+    #[test]
+    fn provider_headers_urls_and_reasoning_modes() {
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        for (format, model, path, header) in [
+            (Chat, "gpt-5.2", "chat/completions", "authorization"),
+            (Responses, "gpt-5.2", "responses", "authorization"),
+            (Messages, "claude-haiku-4-5", "messages", "x-api-key"),
+            (
+                Gemini,
+                "gemini-3.1-flash-lite",
+                "models/gemini-3.1-flash-lite:streamGenerateContent?alt=sse",
+                "x-goog-api-key",
+            ),
+        ] {
+            for reasoning in [false, true] {
+                let cfg = Config {
+                    base_url: "https://example.org/v1".into(),
+                    api_format: format,
+                    model: model.into(),
+                    api_key: "fixture-secret".into(),
+                    reasoning,
+                    ..Config::default()
+                };
+                let req = request(&client, &cfg, &Source::default(), &[], true)
+                    .unwrap()
+                    .build()
+                    .unwrap();
+                assert_eq!(req.url().as_str(), format!("https://example.org/v1/{path}"));
+                for key in ["authorization", "x-api-key", "x-goog-api-key"] {
+                    assert_eq!(req.headers().contains_key(key), key == header);
+                }
+                let secret = &req.headers()[header];
+                assert!(secret.is_sensitive());
+                let value: Value =
+                    serde_json::from_slice(req.body().unwrap().as_bytes().unwrap()).unwrap();
+                assert!(!value.to_string().contains("fixture-secret"));
+                assert_eq!(
+                    req.timeout().unwrap().as_millis(),
+                    if reasoning { 45000 } else { 8000 }
+                );
+                let level = if reasoning { "medium" } else { "none" };
+                match format {
+                    Chat => assert_eq!(value["reasoning_effort"], level),
+                    Responses => {
+                        assert_eq!(value["reasoning"]["effort"], level);
+                        assert_eq!(value["store"], false);
+                    }
+                    Messages => {
+                        assert_eq!(req.headers()["anthropic-version"], "2023-06-01");
+                        assert_eq!(
+                            value["thinking"]["type"],
+                            if reasoning { "enabled" } else { "disabled" }
+                        );
+                    }
+                    Gemini => {
+                        assert_eq!(
+                            value["generationConfig"]["thinkingConfig"]["thinkingLevel"],
+                            if reasoning { "high" } else { "minimal" }
+                        );
+                        assert!(cfg
+                            .request_url(false)
+                            .unwrap()
+                            .as_str()
+                            .ends_with(":generateContent"));
+                    }
+                }
+                if format != Gemini {
+                    let full = Config {
+                        base_url: req.url().to_string(),
+                        ..cfg
+                    };
+                    assert_eq!(&full.endpoint().unwrap(), req.url());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn compatible_providers_send_only_their_own_switch() {
+        for (host, model, field, off, on) in [
+            (
+                "api.deepseek.com",
+                "deepseek-flash",
+                "/thinking/type",
+                json!("disabled"),
+                json!("enabled"),
+            ),
+            (
+                "open.bigmodel.cn",
+                "glm-4.5-flash",
+                "/thinking/type",
+                json!("disabled"),
+                json!("enabled"),
+            ),
+            (
+                "ark.cn-beijing.volces.com",
+                "ep-test",
+                "/thinking/type",
+                json!("disabled"),
+                json!("enabled"),
+            ),
+            (
+                "dashscope.aliyuncs.com",
+                "qwen-flash",
+                "/enable_thinking",
+                json!(false),
+                json!(true),
+            ),
+            (
+                "api.siliconflow.cn",
+                "Qwen/Qwen3.8-27B",
+                "/enable_thinking",
+                json!(false),
+                json!(true),
+            ),
+            (
+                "api.moonshot.cn",
+                "kimi-k3.1-pro",
+                "/reasoning_effort",
+                json!("low"),
+                json!("high"),
+            ),
+            (
+                "openrouter.ai",
+                "qwen/test",
+                "/reasoning/enabled",
+                json!(false),
+                json!(true),
+            ),
+        ] {
+            for reasoning in [false, true] {
+                let cfg = Config {
+                    base_url: format!("https://{host}/v1"),
+                    model: model.into(),
+                    reasoning,
+                    ..Config::default()
+                };
+                let payload = body(
+                    &cfg,
+                    &cfg.endpoint().unwrap(),
+                    &Source::default(),
+                    &[],
+                    true,
+                );
+                assert_eq!(
+                    payload.pointer(field),
+                    Some(if reasoning { &on } else { &off })
+                );
+                let count = [
+                    "thinking",
+                    "enable_thinking",
+                    "reasoning_effort",
+                    "reasoning",
+                ]
+                .iter()
+                .filter(|k| payload.get(**k).is_some())
+                .count();
+                assert_eq!(count, 1);
+            }
+        }
+        let cfg = Config {
+            base_url: "https://example.org/v1".into(),
+            thinking_style: ThinkingStyle::Enable,
+            ..Config::default()
+        };
+        assert_eq!(
+            body(
+                &cfg,
+                &cfg.endpoint().unwrap(),
+                &Source::default(),
+                &[],
+                true
+            )["enable_thinking"],
+            false
+        );
+    }
+
+    #[test]
+    fn fragmented_streams_ignore_hidden_thoughts_and_require_completion() {
+        for (format, hidden, visible, done) in [
+            (
+                Chat,
+                json!({"choices":[{"delta":{"reasoning_content":"hidden\nprivate"}}]}),
+                json!({"choices":[{"delta":{"content":"你好\nHello"}}]}),
+                json!({"choices":[{"finish_reason":"stop"}]}),
+            ),
+            (
+                Messages,
+                json!({"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"hidden\nprivate"}}),
+                json!({"type":"content_block_delta","delta":{"type":"text_delta","text":"你好\nHello"}}),
+                json!({"type":"message_stop"}),
+            ),
+            (
+                Responses,
+                json!({"type":"response.reasoning_summary_text.delta","delta":"hidden\nprivate"}),
+                json!({"type":"response.output_text.delta","delta":"你好\nHello"}),
+                json!({"type":"response.completed","response":{"status":"completed"}}),
+            ),
+            (
+                Gemini,
+                json!({"candidates":[{"content":{"parts":[{"thought":true,"text":"hidden\nprivate"}]}}]}),
+                json!({"candidates":[{"content":{"parts":[{"text":"你好\nHello"}]}}]}),
+                json!({"candidates":[{"finishReason":"STOP"}]}),
+            ),
+        ] {
+            let mut stream = Stream {
+                format,
+                ..Stream::default()
+            };
+            let mut output = Vec::new();
+            for event in [hidden, visible, done] {
+                for byte in format!("event: event\r\ndata: {event}\r\n\r\n").bytes() {
+                    stream
+                        .feed(&[byte], &mut |v| output.push(v.to_owned()))
+                        .unwrap();
+                }
+            }
+            assert_eq!(output, ["你好\nHello"]);
+            assert_eq!(stream.finish(&mut |_| {}).unwrap(), "你好\nHello");
+            assert_eq!(
+                Stream {
+                    format,
+                    raw: "你好\nHello".into(),
+                    ..Stream::default()
+                }
+                .finish(&mut |_| {}),
+                Err(Format)
+            );
+        }
+        assert_eq!(pair("<think>hidden\nprivate", false, false), Ok(None));
+        assert_eq!(
+            pair("<think>hidden\nprivate</think>\n你好\nHello", true, true)
+                .unwrap()
+                .unwrap(),
+            "你好\nHello"
+        );
+    }
+
+    #[test]
+    fn nonstreaming_text_only() {
+        for (format, response) in [
+            (
+                Chat,
+                json!({"choices":[{"message":{"reasoning_content":"hidden","content":"你好\nHi"}}]}),
+            ),
+            (
+                Responses,
+                json!({"status":"completed","error":null,"output":[{"type":"reasoning"},{"type":"message","content":[{"type":"output_text","text":"你好\nHi"}]}]}),
+            ),
+            (
+                Messages,
+                json!({"stop_reason":"end_turn","content":[{"type":"thinking","thinking":"hidden"},{"type":"text","text":"你好\nHi"}]}),
+            ),
+            (
+                Gemini,
+                json!({"candidates":[{"finishReason":"STOP","content":{"parts":[{"thought":true,"text":"hidden"},{"text":"你好\nHi"}]}}]}),
+            ),
+        ] {
+            assert_eq!(plain_text(format, &response).unwrap(), "你好\nHi");
+            assert_eq!(
+                plain_text(format, &json!({"error":{"message":"secret"}})),
+                Err(Format)
+            );
+        }
     }
 }

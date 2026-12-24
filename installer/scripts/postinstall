@@ -16,7 +16,7 @@ if [[ "$target_root" != / ]]; then
 fi
 
 console_user=$(/usr/bin/stat -f '%Su' /dev/console 2>/dev/null || true)
-if [[ -z "$console_user" || "$console_user" == root || "$console_user" == loginwindow ]]; then
+if [[ -z "$console_user" || "$console_user" == root || "$console_user" == loginwindow || "$console_user" == _mbsetupuser ]]; then
   echo "No logged-in desktop user; Retongue will be available after the next login." >&2
   exit 0
 fi
@@ -29,8 +29,15 @@ fi
 
 run_as_console_user() {
   /bin/launchctl asuser "$console_uid" \
-    /usr/bin/sudo -H -u "$console_user" "$@"
+    /usr/bin/sudo -H -u "$console_user" -- "$@"
 }
+
+# Prepare the console user's tables before registration can activate the IME.
+# Other accounts deploy their own cache on first launch.
+if ! run_as_console_user "$chinese_binary" --prepare-dictionaries; then
+  echo "Retongue could not prepare the Pinyin and Cantonese dictionaries." >&2
+  exit 1
+fi
 
 if [[ -x "$lsregister" ]]; then
   run_as_console_user "$lsregister" -f "$chinese_app" >/dev/null 2>&1 || true

@@ -14,6 +14,85 @@ final class PreviewPanelTests: XCTestCase {
         return state
     }
 
+    private func previewPanel(dark: Bool = false) -> (NSPanel, PreviewPanelView) {
+        _ = NSApplication.shared
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 320, height: 44),
+                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let view = PreviewPanelView()
+        panel.contentView = view
+        panel.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        return (panel, view)
+    }
+
+    func testSpinnerFitsBesideTranslationStatusUntilFirstResult() async throws {
+        for dark in [false, true] {
+            let (panel, view) = previewPanel(dark: dark)
+            defer { panel.contentView = nil }
+            var state = InlineComposition()
+            let source = String(repeating: "你", count: 280)
+            state.select(source, reading: "")
+            let revision = state.begin()
+            let row = try XCTUnwrap(PreviewRow(state, snapshot: nil, maxWidth: 320, dark: dark))
+            let narrow = try XCTUnwrap(PreviewRow(state, snapshot: nil, maxWidth: 250, dark: dark))
+            view.row = narrow
+            XCTAssertLessThanOrEqual(narrow.bounds.width, 250)
+            XCTAssertEqual(narrow.items.last?.text.string, "已达 280 字")
+            view.row = row
+            let indicators = view.subviews.compactMap { $0 as? NSProgressIndicator }
+            let spinner = try XCTUnwrap(indicators.first)
+            XCTAssertEqual(indicators.count, 1)
+            XCTAssertEqual(spinner.style, .spinning)
+            XCTAssertEqual(spinner.controlSize, .small)
+            XCTAssertTrue(spinner.isIndeterminate)
+            XCTAssertFalse(spinner.isHidden)
+            XCTAssertEqual(spinner.accessibilityLabel(), "翻译中")
+            XCTAssertEqual(row.items.map { $0.text.string }, ["简 → 英", "翻译中…", "已达 280 字"])
+            XCTAssertLessThanOrEqual(row.bounds.width, 320)
+            XCTAssertTrue(row.bounds.contains(spinner.frame))
+            XCTAssertLessThan(row.items[0].frame.maxX, spinner.frame.minX)
+            XCTAssertLessThan(spinner.frame.maxX, row.items[1].frame.minX)
+            XCTAssertEqual(spinner.frame.midY, row.items[1].frame.midY)
+            XCTAssertEqual(state.marked, source)
+
+            state.receive(source + "\nHi", final: false, revision: revision)
+            XCTAssertEqual(state.phase, .translating)
+            view.row = PreviewRow(state, snapshot: nil, maxWidth: 320, dark: dark)
+            XCTAssertTrue(spinner.isHidden || spinner.superview == nil)
+            XCTAssertEqual(state.marked, "Hi")
+        }
+    }
+
+    func testSpinnerStopsForLocalInputFailureCancellationAndPanelRemoval() async throws {
+        let (panel, view) = previewPanel()
+        func spinning() -> Bool {
+            view.subviews.contains { $0 is NSProgressIndicator && !$0.isHidden }
+        }
+        var state = InlineComposition()
+        state.select("你好", reading: "nihao")
+        let id = state.begin()
+        for target in [InputLanguage.simplified, .traditional] {
+            view.row = PreviewRow(state, snapshot: nil, maxWidth: 320, dark: false,
+                                  pair: LanguagePair(source: .simplified, target: target))
+            XCTAssertFalse(spinning())
+        }
+        let pending = try XCTUnwrap(PreviewRow(state, snapshot: nil, maxWidth: 320, dark: false))
+        view.row = pending
+        XCTAssertTrue(spinning())
+        state.fail("翻译失败", revision: id)
+        view.row = PreviewRow(state, snapshot: nil, maxWidth: 320, dark: false)
+        XCTAssertFalse(spinning())
+        view.row = pending
+        view.row = nil
+        XCTAssertFalse(spinning())
+        view.row = pending
+        view.isHidden = true
+        XCTAssertFalse(spinning())
+        view.isHidden = false
+        XCTAssertTrue(spinning())
+        panel.contentView = nil
+        XCTAssertFalse(spinning())
+    }
+
     func testDirectionAndLastCharacterFitInBothAppearances() async throws {
         for dark in [false, true] {
             let state = translated("我玩点到", "我晚点到")

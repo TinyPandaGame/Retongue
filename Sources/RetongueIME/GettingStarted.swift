@@ -59,7 +59,8 @@ struct GettingStarted: View {
     @State private var enabled = false
     @State private var pair = LanguagePair()
     @State private var result = ""
-    @State private var request: TranslationSession?
+    @State private var request: RetongueTranslationSession?
+    @State private var route: TranslationRoute?
     private let ink = Color(red: 0.345, green: 0.231, blue: 0.188)
 
     var body: some View {
@@ -89,6 +90,7 @@ struct GettingStarted: View {
                     step = .enable
                 }, onSaved: { direction in
                     pair = direction
+                    route = nil
                     result = ""
                     step = .practice
                 })
@@ -129,7 +131,7 @@ struct GettingStarted: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16).background(Color.secondary.opacity(0.09), in: RoundedRectangle(cornerRadius: 12))
-            Label("无需密钥就能使用拼音、粤拼和简繁转换。", systemImage: "lock")
+            Label("拼音、粤拼、简繁转换和支持的 Apple 本地翻译都无需密钥。", systemImage: "lock")
                 .foregroundStyle(.secondary)
             HStack {
                 Button("稍后设置", action: close)
@@ -150,13 +152,12 @@ struct GettingStarted: View {
                     Text(verbatim: pair.exampleKeys).font(.system(size: 21, weight: .medium, design: .monospaced))
                     Spacer()
                     Button(request == nil ? "运行示例" : "正在翻译…", action: runExample)
-                        .disabled(request != nil)
+                        .disabled(request != nil || route == nil)
                 }
                 if !result.isEmpty {
                     Text(verbatim: result).font(.title3).lineLimit(3).textSelection(.enabled)
                 }
-                Text(pair.canUseWithoutKey ? "这个示例只在本机运行。" :
-                     "点击「运行示例」后，只将固定示例和读音发送到 \(service.settings.base_url)。")
+                Text(exampleHint)
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }.padding(16).background(Color.secondary.opacity(0.09), in: RoundedRectangle(cornerRadius: 12))
             Text(pair.direct ? "输入和输出语言相同，直接上屏。需要翻译时可从输入法菜单切换输出语言。" :
@@ -172,6 +173,22 @@ struct GettingStarted: View {
                 primary("完成", action: close)
             }
         }.padding(24)
+        .task(id: pair.label) {
+            let current = await service.route(for: pair)
+            if !Task.isCancelled { route = current }
+        }
+    }
+
+    private var exampleHint: String {
+        switch route {
+        case .none: "正在检查翻译服务…"
+        case .needsService: TranslationRoute.setupHint
+        case .builtIn, .apple: "这个示例只在本机运行。"
+        case .unavailable(let state): state.hint
+        case .cloud(let fallback):
+            (fallback ? "当前方向已自动切换至\(service.cloudName)。" : "") +
+            "点击「运行示例」后，只将固定示例和读音发送到 \(service.settings.base_url)。"
+        }
     }
 
     private func primary(_ text: String, action: @escaping () -> Void) -> some View {
@@ -202,7 +219,13 @@ struct GettingStarted: View {
             }
             result = sample.text
             request = session
-            session.start(text: sample.text, reading: sample.reading) { value, final, error in
+            session.translate(text: sample.text, reading: sample.reading, onRoute: { newRoute in
+                if route != newRoute {
+                    cancel()
+                    route = newRoute
+                    result = "翻译服务已改变，请重新运行示例。"
+                }
+            }) { value, final, error in
                 guard final else { return }
                 request = nil
                 if IsSecureEventInputEnabled() { result = ""; return }

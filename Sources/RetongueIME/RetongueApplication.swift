@@ -186,6 +186,15 @@ enum RetongueApplication {
     }
 
     static func main() {
+        if CommandLine.arguments.dropFirst().elementsEqual(["--prepare-dictionaries"]) {
+            // Run as the desktop user, before IMK, onboarding or any cloud services.
+            guard geteuid() != 0, isInstalled else { exit(1) }
+            umask(0o077)
+            do { try AppEnvironment.shared.start() }
+            catch { fputs("Retongue 拼音和粤拼词表生成失败\n", stderr); exit(1) }
+            return
+        }
+
         if CommandLine.arguments.dropFirst().elementsEqual(["--check-packaged-runtime"]) {
             do { try RuntimeCheck.run() }
             catch { fputs("Retongue package self-check failed\n", stderr); exit(1) }

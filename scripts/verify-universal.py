@@ -16,8 +16,20 @@ def verify(app):
     contents = app / "Contents"
     info = plistlib.loads((contents / "Info.plist").read_bytes())
     require(info["LSMinimumSystemVersion"] == "13.0", "Expected macOS 13.0 in Info.plist")
+    for key in ("CFBundleIconFile", "tsInputMethodIconFileKey"):
+        if key in info:
+            icon = contents / "Resources" / info[key]
+            require(icon.is_file() and icon.stat().st_size > 0, f"Missing icon: {key}")
     executable = contents / "MacOS" / info["CFBundleExecutable"]
     library = contents / "Frameworks/librime.1.dylib"
+    original = Path(__file__).resolve().parents[1] / ".build/universal/runtime/lib/librime.1.dylib"
+    rime = contents / "Resources/Rime"
+    require(not (rime / "build").exists() and not any(rime.rglob("*.bin")),
+            "Dictionary tables must be generated on the user's Mac")
+    for filename in ("luna_pinyin.dict.yaml", "essay.txt", "retongue_jyutping.dict.yaml",
+                     "jyut6ping3.chars.dict.yaml", "jyut6ping3.words.dict.yaml",
+                     "jyut6ping3.phrase.dict.yaml", "jyut6ping3.lettered.dict.yaml", "essay-cantonese.txt"):
+        require((rime / filename).is_file() and (rime / filename).stat().st_size, f"Missing {filename}")
     allowed = {executable, library}
     for folder in [contents / "MacOS", contents / "Frameworks"]:
         for item in folder.iterdir():
@@ -28,6 +40,11 @@ def verify(app):
         require(set(run("lipo", "-archs", binary).split()) == {"arm64", "x86_64"},
                 f"Missing universal slices: {binary}")
         for arch in ["arm64", "x86_64"]:
+            if binary == library and original.is_file():
+                symbols = run("nm", "-arch", arch, "-j", binary).splitlines()
+                require(symbols and symbols == run("nm", "-arch", arch, "-j", original).splitlines(),
+                        f"librime symbol list changed ({arch})")
+                print(f"librime {arch}: {len(symbols)} symbols retained", file=sys.stderr)
             commands = run("otool", "-arch", arch, "-l", binary)
             minimum = re.search(r"^\s*(?:minos|version)\s+([0-9.]+)\s*$", commands, re.M)
             require(minimum, f"No minimum version in {binary} ({arch})")
@@ -41,6 +58,8 @@ def verify(app):
                         dep == "@rpath/librime.1.dylib", f"External dependency: {dep}")
             rpaths = re.findall(r"^\s*path (.+?) \(offset \d+\)", commands, re.M)
             if binary == executable:
+                require(re.search(r"cmd LC_LOAD_WEAK_DYLIB\s+cmdsize \d+\s+name /System/Library/Frameworks/Translation\.framework/", commands),
+                        f"Translation.framework must be weak linked for macOS 13 and 14 ({arch})")
                 require("@executable_path/../Frameworks" in rpaths, f"Missing Frameworks rpath ({arch})")
             for path in rpaths:
                 require(path in {"@executable_path/../Frameworks", "@loader_path", "/usr/lib/swift"},

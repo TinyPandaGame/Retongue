@@ -25,17 +25,17 @@ cp "$project_dir/Resources/Info.plist" "$app_bundle/Contents/Info.plist"
 cp "$binary_dir/RetongueIME" "$app_bundle/Contents/MacOS/RetongueIME"
 rime="$app_bundle/Contents/Resources/Rime"
 "$project_dir/scripts/prepare-rime-data.sh" "$rime" >/dev/null
-# Build dictionary binaries using the same librime as the app. Keep the test
-# user's state and logs out of the distributable resources.
+# Check that the shipped sources can generate every table. The installer
+# builds these locally for the desktop user instead of shipping two copies.
 work=$(/usr/bin/mktemp -d "$project_dir/.build/rime-pack.XXXXXX")
 trap '/bin/rm -rf "$work"' EXIT
 "$binary_dir/retongue-rime-checks" "$rime" "$work" >&2
-mkdir -p "$rime/build"
 for file in luna_pinyin.{table,reverse,prism}.bin luna_pinyin_simp.prism.bin \
             retongue_jyutping.{table,reverse,prism}.bin; do
-  cp "$work/build/$file" "$rime/build/"
+  test -s "$work/build/$file"
 done
 cp "$project_dir/Resources/InputSourceIconTemplate.tiff" "$app_bundle/Contents/Resources/InputSourceIconTemplate.tiff"
+cp "$project_dir/Resources/Retongue.icns" "$app_bundle/Contents/Resources/Retongue.icns"
 cp "$project_dir/LICENSE" "$app_bundle/Contents/Resources/Retongue-LICENSE.txt"
 cp "$project_dir/THIRD_PARTY_NOTICES.md" "$app_bundle/Contents/Resources/THIRD_PARTY_NOTICES.md"
 cp "$project_dir/installer/ThirdPartyLicenses"/{librime,glog,leveldb,marisa,opencc,yaml-cpp,Boost,darts-clone,utf8cpp,rapidjson}-* \

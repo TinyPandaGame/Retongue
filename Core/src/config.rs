@@ -3,11 +3,35 @@ use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ApiFormat {
+    #[default]
+    Chat,
+    Responses,
+    Messages,
+    Gemini,
+}
+
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThinkingStyle {
+    #[default]
+    Auto,
+    Thinking,
+    Enable,
+    Effort,
+    Router,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub base_url: String,
     pub model: String,
+    pub api_format: ApiFormat,
+    pub reasoning: bool,
+    pub thinking_style: ThinkingStyle,
     #[serde(skip)]
     pub api_key: String,
     pub temperature: f32,
@@ -24,6 +48,9 @@ impl Default for Config {
         Self {
             base_url: "https://api.deepseek.com/v1".into(),
             model: "deepseek-flash".into(),
+            api_format: ApiFormat::Chat,
+            reasoning: false,
+            thinking_style: ThinkingStyle::Auto,
             api_key: String::new(),
             temperature: 0.3,
             max_tokens: 512,
@@ -36,6 +63,10 @@ impl Default for Config {
 }
 impl Config {
     pub fn endpoint(&self) -> Result<Url, String> {
+        self.request_url(self.stream)
+    }
+
+    pub fn request_url(&self, stream: bool) -> Result<Url, String> {
         let err = "请填写有效的 HTTPS 服务地址";
         let mut url = Url::parse(&self.base_url).map_err(|_| err)?;
         if url.scheme() != "https"
@@ -47,15 +78,49 @@ impl Config {
         {
             return Err(err.into());
         }
+        let suffix = match self.api_format {
+            ApiFormat::Chat => "chat/completions",
+            ApiFormat::Responses => "responses",
+            ApiFormat::Messages => "messages",
+            ApiFormat::Gemini => {
+                let model = self.model.strip_prefix("models/").unwrap_or(&self.model);
+                if model.is_empty()
+                    || matches!(model, "." | "..")
+                    || !model
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
+                {
+                    return Err("请输入 Gemini 模型 ID".into());
+                }
+                let method = if stream {
+                    "streamGenerateContent"
+                } else {
+                    "generateContent"
+                };
+                let models = url.path().trim_end_matches('/').ends_with("/models");
+                {
+                    let mut path = url.path_segments_mut().map_err(|_| err)?;
+                    path.pop_if_empty();
+                    if !models {
+                        path.push("models");
+                    }
+                    path.push(&format!("{model}:{method}"));
+                }
+                if stream {
+                    url.set_query(Some("alt=sse"));
+                }
+                return Ok(url);
+            }
+        };
         if !url
             .path()
             .trim_end_matches('/')
-            .ends_with("/chat/completions")
+            .ends_with(&format!("/{suffix}"))
         {
             url.path_segments_mut()
                 .map_err(|_| err)?
                 .pop_if_empty()
-                .extend(["chat", "completions"]);
+                .extend(suffix.split('/'));
         }
         Ok(url)
     }

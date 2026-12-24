@@ -7,6 +7,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     static let shared = SettingsWindow()
     private var window: NSWindow?
     var isEditing: Bool { window?.isKeyWindow == true }
+    var translationHost: NSView? { window?.isVisible == true ? window?.contentView : nil }
 
     private var showingGuide = false
 
@@ -38,16 +39,45 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) { window = nil }
 }
 
+enum LanguagePackSettings {
+    static let instructions = "前往「系统设置 → 通用 → 语言与地区 → 翻译语言」，点语言旁的「移除」即可删除系统共享的语言包。"
+
+    // Older versions of System Settings may only recognize the parent pane.
+    static func open(using launch: (URL) -> Bool) -> Bool {
+        let pane = "x-apple.systempreferences:com.apple.Localization-Settings.extension"
+        for address in [pane + "?translation", pane] {
+            if let url = URL(string: address), launch(url) { return true }
+        }
+        return false
+    }
+}
+
+enum SettingsProvider: Hashable {
+    case unconfigured, apple, cloud(ServiceDraft.Provider)
+
+    @MainActor init(service: TranslationService) {
+        if service.prefersApple { self = .apple }
+        else if service.hasKey { self = .cloud(ServiceDraft(config: service.settings).provider) }
+        else { self = .unconfigured }
+    }
+}
+
 struct SettingsForm: View {
     private let service: TranslationService
     @State private var pair: LanguagePair
     @State private var draft: ServiceDraft
     @State private var saved: [ServiceSettings]
+    @State private var provider: SettingsProvider
+    private var useApple: Bool { provider == .apple }
+    @State private var choseProvider = false
+    @State private var availability: (LanguagePair, LocalAvailability)?
+    @State private var checkID = 0
     @State private var status = ""
     @State private var failed = false
     @State private var fetching = false
-    @State private var testing: TranslationSession?
+    @State private var testing: RetongueTranslationSession?
     @State private var notices = false
+    @State private var showLanguagePackHelp = false
     private let ink = Color(red: 0x58/255, green: 0x3b/255, blue: 0x30/255)
 
     private let goBack: (() -> Void)?
@@ -61,6 +91,7 @@ struct SettingsForm: View {
         self.onSaved = onSaved
         _pair = State(initialValue: service.direction)
         _draft = State(initialValue: ServiceDraft(config: service.settings))
+        _provider = State(initialValue: SettingsProvider(service: service))
         _saved = State(initialValue: saved)
     }
 
@@ -68,8 +99,32 @@ struct SettingsForm: View {
         saved.filter { ServiceDraft(config: $0).provider == .custom }
     }
 
+    private var localRoute: TranslationRoute? {
+        if pair.canUseWithoutKey { return .builtIn }
+        guard let (checked, state) = availability, checked == pair else { return nil }
+        return .resolve(local: state, hasKey: service.hasKey)
+    }
+
+    private var canSave: Bool {
+        if localSetup || (provider == .unconfigured && pair.canUseWithoutKey) { return true }
+        if provider == .unconfigured { return false }
+        if testing != nil || fetching { return false }
+        if !useApple { return true }
+        guard let localRoute else { return false }
+        if case .unavailable = localRoute { return false }
+        return true
+    }
+
+    private func selectProvider(_ choice: SettingsProvider) {
+        reset()
+        draft.revealed = false
+        choseProvider = true
+        provider = choice
+        if case .cloud(let next) = choice, draft.provider != next { draft.switchTo(next, saved: saved) }
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("翻译方向").font(.title2.bold())
                 Spacer()
@@ -101,12 +156,32 @@ struct SettingsForm: View {
                     Text(onSaved == nil ? "保存设置" : "保存并试用").fontWeight(.semibold)
                         .padding(.horizontal, 18).padding(.vertical, 9)
                         .foregroundStyle(.white).background(ink, in: RoundedRectangle(cornerRadius: 10))
-                }.buttonStyle(.plain).disabled(testing != nil || (fetching && !localSetup))
+                }.buttonStyle(.plain).disabled(!canSave)
             }
         }
+        .pickerStyle(.menu)
         .textFieldStyle(.roundedBorder).controlSize(.large)
         .padding(22).frame(width: 538)
-        .task(id: draft.address) { await refill() }
+        .task {
+            await service.finishKeyRead()
+            guard !Task.isCancelled, !choseProvider else { return }
+            provider = SettingsProvider(service: service)
+        }
+        .task(id: useApple || provider == .unconfigured ? "inactive" : draft.format.rawValue + "|" + draft.address) {
+            if case .cloud = provider { await refill() } else { fetching = false }
+        }
+        .task(id: useApple ? pair.label + String(checkID) : "cloud") {
+            guard useApple, !pair.canUseWithoutKey else { availability = nil; return }
+            let checked = pair
+            await service.finishKeyRead()
+            guard !Task.isCancelled, useApple, checked == pair else { return }
+            let state = await service.local.status(checked)
+            guard !Task.isCancelled, useApple, checked == pair else { return }
+            availability = (checked, state)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            if useApple { checkID += 1 }
+        }
         .onChange(of: pair) { _ in reset(); draft.revealed = false }
         .onReceive(NotificationCenter.default.publisher(for: TranslationService.changed)) { _ in
             if pair != service.direction { pair = service.direction }
@@ -115,6 +190,11 @@ struct SettingsForm: View {
             draft.revealed = false
         }
         .sheet(isPresented: $notices) { LicensesView() }
+        .alert("无法打开翻译语言设置", isPresented: $showLanguagePackHelp) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text(LanguagePackSettings.instructions)
+        }
         .onDisappear { reset(); draft.revealed = false; draft.key = "" }
     }
 
@@ -122,76 +202,209 @@ struct SettingsForm: View {
         HStack {
             Text("翻译服务").font(.title2.bold())
             Spacer()
-            if draft.provider == .custom && !custom.isEmpty {
+            Button {
+                draft.revealed = false
+                showLanguagePackHelp = !LanguagePackSettings.open { NSWorkspace.shared.open($0) }
+            } label: {
+                Label("管理语言包…", systemImage: "arrow.up.forward.square")
+            }
+            .controlSize(.regular)
+            .accessibilityIdentifier("Retongue.ManageLanguagePacks")
+            .help(LanguagePackSettings.instructions)
+            if provider == .cloud(.custom) && !custom.isEmpty {
                 Menu("已保存的服务") {
-                    ForEach(custom, id: \.base_url) { config in
-                        Button(config.base_url) { reset(); draft = ServiceDraft(config: config) }
+                    ForEach(custom, id: \.credentialID) { config in
+                        Button(config.api_format.name + " · " + config.base_url) { reset(); draft = ServiceDraft(config: config) }
                     }
                     Divider()
                     Button("新增地址") { reset(); draft.switchTo(.custom, saved: []) }
                 }.fixedSize()
             }
         }
-        Picker("服务商", selection: Binding(get: { draft.provider }, set: { provider in
-            reset()
-            if provider == .custom, let last = custom.first {
-                draft = ServiceDraft(config: last)
-            } else {
-                draft.switchTo(provider, saved: saved)
-            }
-        })) {
-            ForEach(ServiceDraft.Provider.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-        }.labelsHidden().pickerStyle(.segmented)
-
-        Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 11) {
+        Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 9) {
             GridRow {
-                Text("服务地址")
-                if draft.provider == .custom {
-                    TextField("OpenAI 兼容的 HTTPS 地址", text: Binding(
-                        get: { draft.address }, set: { value in
-                            guard draft.address != value else { return }
-                            draft.editAddress(value)
-                            if let profile = saved.first(where: { $0.base_url == draft.config.base_url }) {
-                                draft.model = profile.model
-                            }
-                            reset()
-                        }
-                    ))
+                Text("服务商")
+                Picker("服务商", selection: Binding(get: { provider }, set: selectProvider)) {
+                    if provider == .unconfigured {
+                        Text("选择翻译服务").tag(SettingsProvider.unconfigured).disabled(true)
+                    }
+                    Text("Apple 本地翻译").tag(SettingsProvider.apple)
+                    Divider()
+                    ForEach(ServiceDraft.Provider.allCases, id: \.self) { item in
+                        Text(item.rawValue).tag(SettingsProvider.cloud(item))
+                    }
+                }
+                .labelsHidden().frame(maxWidth: .infinity)
+                .accessibilityIdentifier("Retongue.ServiceProvider")
+                .help(provider == .unconfigured ? "选择本地或云端翻译" : useApple ? "使用系统语言包翻译" : draft.format.name)
+            }
+            if case .cloud = provider { cloudRows }
+        }
+        switch provider {
+        case .unconfigured:
+            Text(pair.canUseWithoutKey
+                 ? "当前方向在本机处理，无需配置翻译服务。"
+                 : "选择「Apple 本地翻译」可离线使用。使用云端翻译，请选择服务商并填写 API key。")
+                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        case .apple: appleFields
+        case .cloud: cloudActions
+        }
+    }
+
+    @ViewBuilder private var appleFields: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            switch localRoute {
+            case .none, .needsService:
+                Label("正在检查本机语言包…", systemImage: "globe")
+            case .builtIn:
+                Label("同语输入和简繁转换都在本机完成。", systemImage: "lock")
+            case .apple:
+                Label("语言包已就绪，\(pair.label) 可以离线翻译。", systemImage: "checkmark.circle")
+            case .cloud:
+                if availability?.1 == .olderSystem {
+                    Label("本地翻译需要 macOS 15 及以上，已自动切换至 \(service.cloudName)。", systemImage: "cloud")
                 } else {
-                    Text(verbatim: draft.address).font(.body.monospaced())
-                        .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                    Label("本地不支持 \(pair.label)，已自动切换至 \(service.cloudName)。", systemImage: "cloud")
+                    Text("换到本机支持的方向后，会恢复本地翻译。")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+            case .unavailable(let state):
+                if state == .download {
+                    Label("\(pair.source.name)与\(pair.target.name)互译需要系统语言包", systemImage: "arrow.down.circle")
+                        .font(.headline)
+                    Text(LanguagePackEstimate.summary(for: pair))
+                    Text("已有资源可复用，实际用量因系统版本而异。确认后才会开始下载。")
+                        .font(.callout).foregroundStyle(.secondary)
+                    HStack {
+                        if #available(macOS 15, *) {
+                            DownloadLanguagesButton(pair: pair) { success in
+                                failed = !success
+                                status = success ? "" : "语言包尚未就绪，可在系统设置的「语言与地区」中下载。"
+                                checkID += 1
+                            }.id(pair.label)
+                        }
+                        Button("重新检测") { reset(); checkID += 1 }
+                        if service.hasKey {
+                            Button("使用已配置的云端服务") {
+                                draft = ServiceDraft(config: service.settings)
+                                selectProvider(.cloud(draft.provider))
+                            }
+                        }
+                    }
+                } else {
+                    Label(state.hint, systemImage: "exclamationmark.triangle")
+                    if state == .unknown {
+                        Button("重新检测") { reset(); checkID += 1 }
+                    } else {
+                        Button("填写 API key") { selectProvider(.cloud(draft.provider)) }
+                    }
                 }
             }
+            if !status.isEmpty { Text(status).foregroundStyle(failed ? Color.red : Color.secondary) }
+            Divider()
+            Label("隐私说明", systemImage: "lock").font(.headline)
+            Text(verbatim: localPrivacy).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var localPrivacy: String {
+        switch localRoute {
+        case .cloud:
+            return "翻译时，所选文字和读音会发送到\n\(service.settings.base_url)"
+        case .unavailable(.download):
+            return "下载由 macOS 管理。语言包就绪前不会翻译，也不会上传输入内容。"
+        case .unavailable:
+            return "当前方向暂时无法翻译，输入内容不会上传。"
+        case .builtIn:
+            return "当前方向无需 API key，文字和读音只在本机处理。"
+        case .apple, .none, .needsService:
+            return service.hasKey
+                ? "本地翻译只在 Mac 上处理。切换到不支持的方向时，所选文字和读音会自动发送到 \(service.cloudName) 的服务地址\n\(service.settings.base_url)"
+                : "本地翻译无需 API key，输入内容不会上传。"
+        }
+    }
+
+    @ViewBuilder private var cloudRows: some View {
+        if draft.provider == .custom {
             GridRow {
-                Text("模型")
-                TextField("模型名称", text: $draft.model).onChange(of: draft.model) { _ in reset() }
+                Text("接口格式")
+                Picker("接口格式", selection: Binding(get: { draft.format }, set: { format in
+                    reset()
+                    draft.editFormat(format)
+                    draft.restorePreferences(saved)
+                })) {
+                    ForEach(APIFormat.allCases, id: \.self) { Text($0.name).tag($0) }
+                }.labelsHidden().frame(maxWidth: .infinity)
             }
-            GridRow {
-                Text("API key")
-                HStack(spacing: 8) {
-                    if draft.revealed {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            Text(verbatim: draft.key).font(.body.monospaced()).textSelection(.enabled)
-                                .lineLimit(1).fixedSize().padding(.horizontal, 8)
-                        }
-                        .frame(height: 30)
-                        .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
-                    } else {
-                        SecureField(fetching ? "正在读取钥匙串…" : "填写服务商提供的密钥",
-                                    text: Binding(get: { draft.key }, set: { draft.key = $0; reset() }))
-                            .id(draft.config.base_url)
+        }
+        GridRow {
+            Text("服务地址")
+            if draft.provider == .custom {
+                TextField(draft.format == .gemini ? "HTTPS 基础地址，填到 /v1beta" : "HTTPS 基础地址或完整接口地址", text: Binding(
+                    get: { draft.address }, set: { value in
+                        guard draft.address != value else { return }
+                        draft.editAddress(value)
+                        draft.restorePreferences(saved)
+                        reset()
                     }
-                    Button { draft.revealed.toggle() } label: {
-                        Image(systemName: draft.revealed ? "eye.slash" : "eye")
-                            .frame(width: 23, height: 20)
-                    }
-                    .disabled(draft.key.isEmpty || fetching)
-                    .accessibilityLabel(draft.revealed ? "隐藏 API key" : "显示 API key")
-                    .help(draft.revealed ? "隐藏并继续编辑" : "查看 API key")
+                ))
+            } else {
+                Text(verbatim: draft.address).font(.callout.monospaced()).lineLimit(1).minimumScaleFactor(0.82)
+                    .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        GridRow {
+            Text("模型")
+            modelPicker
+        }
+        GridRow {
+            Text("推理")
+            HStack(spacing: 10) {
+                Toggle("开启推理", isOn: $draft.reasoning)
+                    .toggleStyle(.switch).controlSize(.small).labelsHidden()
+                    .disabled(!draft.canReason)
+                    .onChange(of: draft.reasoning) { _ in reset() }
+                Text(reasoningHint).font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                if draft.provider == .custom && draft.format == .chat {
+                    Picker("推理参数", selection: $draft.style) {
+                        ForEach(ThinkingStyle.allCases, id: \.self) { Text($0.name).tag($0) }
+                    }.controlSize(.small).labelsHidden().frame(width: 150)
+                        .help("按厂商文档选择推理参数。自动模式对未知服务默认不附加参数。")
+                        .onChange(of: draft.style) { _ in reset() }
                 }
             }
         }
+        GridRow {
+            Text("API key")
+            HStack(spacing: 8) {
+                if draft.revealed {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        Text(verbatim: draft.key).font(.body.monospaced()).textSelection(.enabled)
+                            .lineLimit(1).fixedSize().padding(.horizontal, 8)
+                    }
+                    .frame(height: 30)
+                    .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+                } else {
+                    SecureField(fetching ? "正在读取钥匙串…" : keyPrompt,
+                                text: Binding(get: { draft.key }, set: { draft.key = $0; reset() }))
+                        .id(draft.config.credentialID)
+                }
+                Button { draft.revealed.toggle() } label: {
+                    Image(systemName: draft.revealed ? "eye.slash" : "eye")
+                        .frame(width: 23, height: 20)
+                }
+                .disabled(draft.key.isEmpty || fetching)
+                .accessibilityLabel(draft.revealed ? "隐藏 API key" : "显示 API key")
+                .help(draft.revealed ? "隐藏并继续编辑" : "查看 API key")
+            }
+        }
+    }
 
+    @ViewBuilder private var cloudActions: some View {
         HStack(spacing: 10) {
             Button(testing == nil ? "测试连接" : "正在测试…") { apply(test: true) }
                 .disabled(testing != nil || fetching)
@@ -201,9 +414,48 @@ struct SettingsForm: View {
         Divider()
         VStack(alignment: .leading, spacing: 6) {
             Label("隐私说明", systemImage: "lock").font(.headline)
-            Text("你选好的文字和读音会发送到你填写的 AI 服务。本应用不保存这些内容。密码框里的内容不会被读取或发送。")
+            Text("云端翻译会把你选好的文字和读音发送到上方地址。密钥按地址和接口格式分开保存。Retongue 不保存输入内容，也不读取密码框。")
                 .lineSpacing(3).fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    private var modelPicker: some View {
+        let manual = draft.models.selection == .manual
+        return HStack(spacing: 8) {
+            Picker("模型", selection: $draft.models.selection) {
+                if draft.models.selection == .listed("") {
+                    Text("选择模型").tag(ModelMenu.Selection.listed("")).disabled(true)
+                }
+                ForEach(draft.models.options) { item in
+                    Text(verbatim: item.title).lineLimit(1).tag(ModelMenu.Selection.listed(item.id))
+                }
+                Divider()
+                Text("其他模型…").tag(ModelMenu.Selection.manual)
+            }
+            .labelsHidden().frame(maxWidth: manual ? 132 : .infinity)
+            .accessibilityIdentifier("Retongue.Model")
+            .help(manual || draft.model.isEmpty ? "选择服务商支持的模型" : draft.model)
+            if manual {
+                TextField("模型 ID 或接入点 ID", text: $draft.models.manualID)
+                    .accessibilityLabel("自定义模型 ID 或接入点 ID")
+            }
+        }
+        .onChange(of: draft.model) { _ in
+            if !draft.canReason { draft.reasoning = false }
+            reset()
+        }
+    }
+
+    private var keyPrompt: String {
+        draft.provider == .custom ? "填写服务商提供的密钥" : "填写 \(draft.provider.rawValue) 的 API key"
+    }
+
+    private var reasoningHint: String {
+        if draft.config.model.isEmpty { return "选择模型后可设置" }
+        if !draft.canReason { return "当前模型不支持推理开关" }
+        if draft.reasoning { return "已开启，等待可能更久，用量也会增加" }
+        if draft.provider == .custom { return "快速优先，按接口能力生效" }
+        return "快速优先，尽量关闭推理或降到最低"
     }
 
     private var directionHint: String {
@@ -226,16 +478,16 @@ struct SettingsForm: View {
     }
 
     private func refill() async {
-        let address = draft.config.base_url
+        let address = draft.config.credentialID
         fetching = false
-        guard !address.isEmpty, draft.key.isEmpty,
-              address == service.settings.base_url || saved.contains(where: { $0.base_url == address })
+        guard !draft.config.base_url.isEmpty, draft.key.isEmpty,
+              address == service.settings.credentialID || saved.contains(where: { $0.credentialID == address })
         else { return }
         fetching = true
         if draft.provider == .custom { try? await Task.sleep(for: .milliseconds(250)) }
         guard !Task.isCancelled else { return }
         let key = await service.savedKey(for: address)
-        guard !Task.isCancelled, draft.config.base_url == address else { return }
+        guard !Task.isCancelled, draft.config.credentialID == address else { return }
         draft.restore(key, address: address)
         fetching = false
     }
@@ -250,15 +502,18 @@ struct SettingsForm: View {
     private func apply(test: Bool) {
         draft.revealed = false
         let key = draft.key.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !test && localSetup {
+        if !test && (localSetup || (provider == .unconfigured && pair.canUseWithoutKey)) {
             service.select(pair)
+            status = "已保存翻译方向"
             onSaved?(pair)
             return
         }
-        if !test && onSaved == nil && key.isEmpty && draft.config == service.settings && !service.hasKey {
-            service.select(pair)
-            status = "已保存翻译方向"
+        if !test && useApple {
+            guard canSave else { return }
+            service.chooseLocal(pair: pair)
+            status = "已保存翻译设置"
             failed = false
+            onSaved?(pair)
             return
         }
         let target = test ? TranslationService() : service

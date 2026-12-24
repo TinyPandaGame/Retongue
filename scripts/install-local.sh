@@ -30,6 +30,7 @@ if ! mv "$work/Retongue.app" "$destination_bundle"; then
 fi
 codesign --verify --deep --strict "$destination_bundle"
 binary="$destination_bundle/Contents/MacOS/RetongueIME"
+"$binary" --prepare-dictionaries
 lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 if [[ -x "$lsregister" ]]; then
   "$lsregister" -f "$destination_bundle"

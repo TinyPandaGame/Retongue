@@ -10,14 +10,21 @@ enum RuntimeCheck {
         let isolated = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try fm.createDirectory(at: isolated, withIntermediateDirectories: false)
         defer { try? fm.removeItem(at: isolated) }
-        guard let resources = Bundle.main.resourceURL,
-              let controller = Bundle.main.object(forInfoDictionaryKey: "InputMethodServerControllerClass") as? String,
+        guard let controller = Bundle.main.object(forInfoDictionaryKey: "InputMethodServerControllerClass") as? String,
               NSClassFromString(controller) == RetongueInputController.self else { throw Failure.missingRuntime }
-        let runtime = try RimeRuntime(
-            sharedDataDirectory: resources.appendingPathComponent("Rime"),
-            userDataDirectory: isolated)
+        let runtime = try AppEnvironment.prepareRuntime(userData: isolated)
         let service = TranslationService()
         guard let session = service.session() else { throw Failure.missingRuntime }
+        guard SettingsProvider(service: service) == .unconfigured,
+              LanguagePackEstimate(for: LanguagePair())?.downloadMB == 673,
+              LanguagePackConsent().requested == nil,
+              TranslationRoute.resolve(local: .installed, hasKey: false) == .apple,
+              TranslationRoute.resolve(local: .unsupported, hasKey: true) == .cloud(fallback: true),
+              TranslationRoute.resolve(local: .unsupported, hasKey: false) == .unavailable(.unsupported),
+              TranslationRoute.resolve(local: .olderSystem, hasKey: true) == .cloud(fallback: true),
+              TranslationRoute.resolve(local: .download, hasKey: true) == .unavailable(.download),
+              TranslationRoute.resolve(local: .unknown, hasKey: true) == .unavailable(.unknown)
+        else { throw Failure.badService }
         for source in InputLanguage.allCases {
             let direct = LanguagePair(source: source, target: source)
             let sample = try direct.example(engine: RimeEngine(runtime: runtime))
@@ -41,13 +48,37 @@ enum RuntimeCheck {
                 }
             }
         }
+        // Exercise the Swift-to-Rust configuration bridge in the shipped binary.
+        // Use a temporary in-memory value only. Never start a network request.
+        for format in APIFormat.allCases {
+            for reasoning in [false, true] {
+                let profile = ServiceSettings(address: "https://example.invalid/v1",
+                    model: "sample", format: format, reasoning: reasoning)
+                guard service.apply(profile, key: UUID().uuidString, save: false) == nil,
+                      service.settings == profile else { throw Failure.badService }
+            }
+        }
+        var modelCount = 0
+        for provider in ServiceDraft.Provider.allCases where provider != .custom {
+            var draft = ServiceDraft(config: provider.preset)
+            guard draft.models.options.count > 1, draft.model == draft.models.options.first?.id
+            else { throw Failure.badService }
+            for item in draft.models.options {
+                draft.models.selection = .listed(item.id)
+                guard service.apply(draft.config, key: UUID().uuidString, save: false) == nil,
+                      SettingsProvider(service: service) == .cloud(provider),
+                      service.settings.model == item.id, service.settings.credentialID == provider.preset.credentialID
+                else { throw Failure.badService }
+                modelCount += 1
+            }
+        }
         #if arch(arm64)
         let cpu = "arm64"
         #else
         let cpu = "x86_64"
         #endif
-        print("Retongue \(cpu) OK: Swift, Rust, Rime, 4 onboarding samples, 16 directions")
+        print("Retongue \(cpu) OK: Swift, Rust, Rime, 4 onboarding samples, 16 directions, 4 API formats × 2 reasoning settings, \(modelCount) model choices, local and cloud routes")
     }
 
-    private enum Failure: Error { case missingRuntime, badCandidate, badLanguage }
+    private enum Failure: Error { case missingRuntime, badCandidate, badLanguage, badService }
 }
