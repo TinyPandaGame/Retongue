@@ -6,6 +6,53 @@ import XCTest
 
 @MainActor
 final class PreviewPanelTests: XCTestCase {
+    func testHiddenInputMethodRevealsBothPanelsWithoutTakingFocus() async throws {
+        let app = NSApplication.shared
+        guard let screen = NSScreen.main else { throw XCTSkip("Needs a window server") }
+        let anchor = NSRect(x: screen.visibleFrame.midX, y: screen.visibleFrame.midY, width: 1, height: 18)
+        let owner = NSObject()
+        let preview = PreviewPanelController.shared
+        let selection = SelectionPanel.shared
+        defer {
+            preview.hide(owner: owner)
+            selection.hide(owner: owner)
+            if app.isHidden { app.unhideWithoutActivation() }
+        }
+        func assertPresented(_ view: NSView?) async throws {
+            let panel = try XCTUnwrap(view?.window)
+            for hidden in [false, true] {
+                if hidden { app.hide(nil) }
+                try await Task.sleep(for: .milliseconds(100))
+                XCTAssertFalse(panel.isKeyWindow)
+                let visible = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]]
+                XCTAssertTrue(visible?.contains { $0[kCGWindowNumber as String] as? Int == panel.windowNumber } == true,
+                              "Input panel must stay on screen until its owner dismisses it")
+            }
+        }
+
+        var state = InlineComposition()
+        state.compose("ni hao")
+        let snapshot = RimeSnapshot(consumed: true, preedit: state.marked,
+            candidates: [RimeCandidate(text: "你好", comment: nil)], highlightedIndex: 0, commit: nil)
+        app.hide(nil)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertTrue(app.isHidden)
+        preview.update(owner: owner, state: state, snapshot: snapshot, anchor: anchor,
+                       windowLevel: 0, pair: LanguagePair()) { _ in }
+        try await assertPresented(preview.translationHost)
+        preview.hide(owner: owner)
+        XCTAssertNil(preview.translationHost)
+
+        app.hide(nil)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertTrue(app.isHidden)
+        selection.show(owner: owner, anchor: anchor, level: 0, title: "润色", detail: "",
+                       result: "你好", working: false, cancel: {}, confirm: {})
+        try await assertPresented(selection.translationHost)
+        selection.hide(owner: owner)
+        XCTAssertNil(selection.translationHost)
+    }
+
     private func translated(_ original: String, _ corrected: String) -> InlineComposition {
         var state = InlineComposition()
         state.select(original, reading: "")

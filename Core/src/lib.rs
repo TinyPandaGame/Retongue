@@ -5,6 +5,7 @@
 mod api;
 mod config;
 mod engine;
+mod game_format;
 mod language;
 
 pub use engine::{Engine, EngineHandle, Session};
@@ -232,6 +233,20 @@ pub unsafe extern "C" fn ds_session_set_languages(
 }
 
 /// # Safety
+/// Supply a valid session and a UTF-8 scene identifier.
+#[no_mangle]
+pub unsafe extern "C" fn ds_session_set_scene(session: *mut Session, scene: *const c_char) -> i32 {
+    let (Some(s), Some(scene)) = (session_ref(session), cstr(scene)) else {
+        return 5;
+    };
+    if s.set_scene(scene) {
+        0
+    } else {
+        5
+    }
+}
+
+/// # Safety
 /// Supply a valid session and two UTF-8 strings. Both are copied before return.
 #[no_mangle]
 pub unsafe extern "C" fn ds_session_set_source(
@@ -244,6 +259,24 @@ pub unsafe extern "C" fn ds_session_set_source(
         return 5;
     };
     if s.set_source(text, reading) {
+        0
+    } else {
+        5
+    }
+}
+
+/// # Safety
+/// Supply a valid session and one selected UTF-8 segment. The next regular
+/// set_source or reset leaves editing mode.
+#[no_mangle]
+pub unsafe extern "C" fn ds_session_set_polish_source(
+    session: *mut Session,
+    text: *const c_char,
+) -> i32 {
+    let (Some(s), Some(text)) = (session_ref(session), cstr(text)) else {
+        return 5;
+    };
+    if s.set_polish_source(text) {
         0
     } else {
         5

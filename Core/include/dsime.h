@@ -99,10 +99,14 @@ int32_t ds_engine_learn(DsEngine *engine, const char *input, const char *output)
 DsSession *ds_session_new(DsEngine *engine);
 void       ds_session_free(DsSession *session);
 
-/* Both setters return DS_OK or DS_ERR_CONFIG and invalidate previous work.
+/* These setters return DS_OK or DS_ERR_CONFIG and invalidate previous work.
  * Source and target: zh-Hans, zh-Hant, yue-Hant-HK or en. */
 int32_t ds_session_set_languages(DsSession *session, const char *source, const char *target);
+/* Scene: daily (default), game, formal or banter. */
+int32_t ds_session_set_scene(DsSession *session, const char *scene);
 int32_t ds_session_set_source(DsSession *session, const char *text, const char *reading);
+/* Explicit same-language editing of one selected line. Never set by typing. */
+int32_t ds_session_set_polish_source(DsSession *session, const char *text);
 
 /* Legacy setter supplies text without a reading. Caller frees getter results. */
 void ds_session_set_input(DsSession *session, const char *text);

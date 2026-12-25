@@ -3,7 +3,7 @@
 
 use crate::api;
 use crate::config::Config;
-use crate::language::{Language, Source};
+use crate::language::{Language, Scene, Source};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
@@ -230,13 +230,30 @@ impl Session {
         });
         true
     }
+    pub fn set_scene(&self, scene: &str) -> bool {
+        let Some(scene) = Scene::parse(scene) else {
+            return false;
+        };
+        self.change(|s| s.scene = scene);
+        true
+    }
     pub fn set_source(&self, text: &str, reading: &str) -> bool {
+        self.set_segment(text, reading, false)
+    }
+    pub fn set_polish_source(&self, text: &str) -> bool {
+        if text.trim().is_empty() || text.contains(['\n', '\r', '\u{2028}', '\u{2029}']) {
+            return false;
+        }
+        self.set_segment(text, "", true)
+    }
+    fn set_segment(&self, text: &str, reading: &str, polish: bool) -> bool {
         if text.chars().count() > 280 || text.contains('\0') || reading.contains('\0') {
             return false;
         }
         self.change(|s| {
             s.text = text.into();
             s.reading = reading.into();
+            s.polish = polish;
         });
         true
     }
@@ -253,6 +270,7 @@ impl Session {
         self.change(|s| {
             s.text.clear();
             s.reading.clear();
+            s.polish = false;
         });
     }
     pub fn cancel_inflight(&self) {
@@ -326,11 +344,16 @@ impl Session {
                     partial(id, pair)
                 }
             };
-            let result = tokio::select! {
-                biased;
-                _ = rx => Err(api::ConvertError::Cancelled),
-                r = api::convert(&client, &cfg, &src, &exclude, stream && cfg.stream, publish) => r,
-            };
+            let result = api::convert(
+                &client,
+                &cfg,
+                &src,
+                &exclude,
+                stream && cfg.stream,
+                rx,
+                publish,
+            )
+            .await;
             if let Ok(text) = &result {
                 let mut state = shared.lock().unwrap();
                 if active.load(Ordering::SeqCst) == id {
@@ -358,6 +381,26 @@ impl Drop for Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn scene_change_drops_previous_suggestions_and_rejects_unknown_ids() {
+        let engine = EngineHandle::new(None).unwrap();
+        let session = Session::new(engine.engine_arc());
+        session.set_source("再来一次", "zai lai yi ci");
+        session.state.lock().unwrap().list = vec!["a".into(), "b".into()];
+        assert!(!session.set_scene("unknown"));
+        assert_eq!(session.cached_candidate(1).as_deref(), Some("b"));
+        let old = session.active_gen.load(Ordering::SeqCst);
+        assert!(session.set_scene("game"));
+        assert!(session.active_gen.load(Ordering::SeqCst) > old);
+        assert!(session.cached_candidate(-1).is_none());
+        assert_eq!(session.get_input(), "再来一次");
+        let other = Session::new(engine.engine_arc());
+        assert_eq!(
+            other.state.lock().unwrap().source.scene,
+            crate::language::Scene::Daily
+        );
+    }
+
     #[test]
     fn cache_is_scoped_to_direction_and_reading() {
         let h = EngineHandle::new(None).unwrap();

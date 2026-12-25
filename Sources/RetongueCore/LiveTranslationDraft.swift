@@ -65,6 +65,20 @@ public enum UnifiedPanelLayout {
         return CGPoint(x: x, y: y)
     }
 
+    /// A client can return the document origin for line metrics, or no geometry
+    /// at all. Keep the fallback stable for this composition until the caret arrives.
+    public static func candidateAnchor(
+        carets: [CGRect], line: CGRect, previous: CGRect?, pointer: CGPoint, screens: [CGRect]
+    ) -> CGRect? {
+        guard let primary = screens.first else { return nil }
+        var candidates = carets
+        candidates.append(line)
+        if let previous { candidates.append(previous) }
+        candidates.append(CGRect(origin: pointer, size: CGSize(width: 1, height: 18)))
+        return firstUsableAnchor(candidates: candidates, visibleFrames: screens)
+            ?? CGRect(x: primary.midX, y: primary.midY, width: 1, height: 18)
+    }
+
     public static func firstUsableAnchor(
         candidates: [CGRect],
         visibleFrames: [CGRect]

@@ -51,6 +51,7 @@ final class TranslationService {
     private(set) var settings = ServiceSettings()
     static let changed = Notification.Name("Retongue.translationChanged")
     private(set) var direction = LanguagePair()
+    private(set) var scene = TranslationScene.daily
     private var activeKey = ""
     private var initialRead: Task<String?, Never>?
     var hasKey: Bool { !activeKey.isEmpty }
@@ -70,6 +71,7 @@ final class TranslationService {
         if persist {
             prefersApple = UserDefaults.standard.bool(forKey: Self.localPreference)
             direction = .load()
+            scene = .load()
             let path = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
                 .appendingPathComponent("Retongue/config.json")
             engine = ds_engine_new(path.path)
@@ -112,11 +114,23 @@ final class TranslationService {
         return .resolve(local: await local.status(pair), hasKey: hasKey)
     }
 
-    func chooseLocal(pair: LanguagePair, save: Bool = true) {
+    func selectScene(_ scene: TranslationScene, save: Bool = true) {
+        guard scene != self.scene else { return }
+        self.scene = scene
+        version += 1
+        if save {
+            scene.save()
+            NotificationCenter.default.post(name: Self.changed, object: self)
+        }
+    }
+
+    func chooseLocal(pair: LanguagePair, save: Bool = true, scene: TranslationScene? = nil) {
         version += 1
         direction = pair
         prefersApple = true
+        if let scene { self.scene = scene }
         if save {
+            self.scene.save()
             UserDefaults.standard.set(true, forKey: Self.localPreference)
             direction.save()
             NotificationCenter.default.post(name: Self.changed, object: self)
@@ -139,7 +153,8 @@ final class TranslationService {
         NotificationCenter.default.post(name: Self.changed, object: self)
     }
 
-    func apply(_ config: ServiceSettings, key: String, save: Bool, pair: LanguagePair? = nil) -> String? {
+    func apply(_ config: ServiceSettings, key: String, save: Bool, pair: LanguagePair? = nil,
+               scene: TranslationScene? = nil) -> String? {
         let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else { return "请填写当前服务的 API key" }
         guard key.utf8.allSatisfy({ (33...126).contains($0) }) else { return "请检查 API key 是否含有空格或换行" }
@@ -165,7 +180,9 @@ final class TranslationService {
         settings = config
         setKey(key)
         if let pair { direction = pair }
+        if let scene { self.scene = scene }
         if save {
+            self.scene.save()
             UserDefaults.standard.set(false, forKey: Self.localPreference)
             config.remember()
             direction.save()
@@ -200,6 +217,8 @@ final class RetongueTranslationSession {
     private let handle: OpaquePointer
     private let owner: TranslationService
     private var active: UInt64 = 0
+    private var candidateVersion: Int?
+    private var configuredScene: TranslationScene?
     private var pending: Task<Void, Never>?
     private var pair = LanguagePair()
     private(set) var currentRoute: TranslationRoute?
@@ -216,8 +235,17 @@ final class RetongueTranslationSession {
         pending?.cancel()
         currentRoute = nil
         active = 0
-        guard ds_session_set_languages(handle, pair.source.rawValue, pair.target.rawValue) == DS_OK else { return false }
+        candidateVersion = nil
+        guard ds_session_set_languages(handle, pair.source.rawValue, pair.target.rawValue) == DS_OK,
+              configureScene() else { return false }
         self.pair = pair
+        return true
+    }
+
+    private func configureScene() -> Bool {
+        if configuredScene == owner.scene { return true }
+        guard ds_session_set_scene(handle, owner.scene.rawValue) == DS_OK else { return false }
+        configuredScene = owner.scene
         return true
     }
 
@@ -226,18 +254,19 @@ final class RetongueTranslationSession {
         pending = nil
         currentRoute = nil
         active = 0
+        candidateVersion = nil
         ds_session_reset(handle)
     }
 
     func cached(_ direction: Int32) -> String? {
-        guard case .cloud = currentRoute else { return nil }
+        guard case .cloud = currentRoute, candidateVersion == owner.version else { return nil }
         let result = takeString(ds_session_candidate_cached(handle, direction))
         return result.isEmpty ? nil : result
     }
 
     /// Only explicit cloud configuration or an unsupported local direction can go online.
     /// Missing packages, cancellation and runtime failures never retry on the network.
-    func translate(text: String, reading: String, alternative: Bool = false,
+    func translate(text: String, reading: String, alternative: Bool = false, polish: Bool = false,
                    onRoute: @escaping @MainActor (TranslationRoute) -> Void = { _ in },
                    deliver: @escaping @MainActor (String, Bool, Bool) -> Void) {
         pending?.cancel()
@@ -245,20 +274,27 @@ final class RetongueTranslationSession {
         active = 0
         pending = Task { [weak self, owner, pair] in
             guard !Task.isCancelled, !IsSecureEventInputEnabled() else { return }
-            let route = await owner.route(for: pair)
+            let route: TranslationRoute
+            if polish {
+                // Do not upgrade a local-only session to the network for an edit.
+                await owner.finishKeyRead()
+                route = !owner.prefersApple && owner.hasKey ? .cloud(fallback: false) : .needsService
+            } else {
+                route = await owner.route(for: pair)
+            }
             guard let self, !Task.isCancelled, generation == owner.version, !IsSecureEventInputEnabled() else { return }
             self.currentRoute = route
             onRoute(route)
             guard !Task.isCancelled, generation == owner.version, !IsSecureEventInputEnabled() else { return }
             switch route {
             case .needsService:
-                deliver(TranslationRoute.setupHint, true, true)
+                deliver(polish ? "润色需要在设置中选择云端服务并填写 API key" : TranslationRoute.setupHint, true, true)
             case .builtIn:
                 deliver(text + "\n" + (pair.convertScript(text) ?? text), true, false)
             case .unavailable(let state):
                 deliver(state.hint, true, true)
             case .cloud:
-                self.start(text: text, reading: reading, alternative: alternative, deliver: deliver)
+                self.start(text: text, reading: reading, alternative: alternative, polish: polish, deliver: deliver)
             case .apple:
                 do {
                     let value = try await owner.local.translate(text, pair)
@@ -277,14 +313,24 @@ final class RetongueTranslationSession {
         }
     }
 
-    func start(text: String, reading: String, alternative: Bool = false,
+    func start(text: String, reading: String, alternative: Bool = false, polish: Bool = false,
                deliver: @escaping @MainActor (String, Bool, Bool) -> Void) {
-        if !alternative && ds_session_set_source(handle, text, reading) != DS_OK {
-            deliver("请检查原文长度", true, true)
-            return
+        let generation = owner.version
+        if alternative {
+            guard candidateVersion == generation else {
+                deliver("翻译设置已更新，回车重新翻译", true, true)
+                return
+            }
+        } else {
+            guard configureScene(), (polish ? ds_session_set_polish_source(handle, text)
+                                             : ds_session_set_source(handle, text, reading)) == DS_OK else {
+                deliver("请检查原文长度或场景", true, true)
+                return
+            }
+            candidateVersion = generation
         }
         let box = Unmanaged.passRetained(CallbackBox { [weak self] id, status, final, value in
-            guard let self, self.active == id else { return }
+            guard let self, self.active == id, self.owner.version == generation else { return }
             if final { self.active = 0 }
             deliver(value, final, status != DS_OK)
         })

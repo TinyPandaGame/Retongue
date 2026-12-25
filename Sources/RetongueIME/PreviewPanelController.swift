@@ -110,6 +110,9 @@ final class PreviewPanelController {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
+        // IMKit can keep composing in the host while macOS hides the IME.
+        // Only the active composition should control this window's lifetime.
+        panel.canHide = false
         panel.hidesOnDeactivate = false
         panel.isFloatingPanel = true
         panel.becomesKeyOnlyIfNeeded = true
@@ -121,7 +124,7 @@ final class PreviewPanelController {
     func update(owner: AnyObject, state: InlineComposition, snapshot: RimeSnapshot?,
                 anchor: NSRect, windowLevel: CGWindowLevel, pair: LanguagePair, notice: String? = nil,
                 choose: @escaping (Int32) -> Void) {
-        let screen = NSScreen.screens.first { $0.frame.intersects(anchor) } ?? NSScreen.main
+        let screen = NSScreen.screens.first { $0.frame.contains(anchor.origin) } ?? NSScreen.main
         guard let frame = screen?.visibleFrame else { hide(owner: owner); return }
         let dark = surface.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let maxWidth = frame.width - 2 * UnifiedPanelLayout.screenMargin
@@ -137,7 +140,10 @@ final class PreviewPanelController {
         surface.choose = row.choosing ? choose : nil
         surface.row = row
         panel.setFrame(NSRect(origin: origin, size: size), display: true)
-        if !panel.isVisible { panel.orderFrontRegardless() }
+        // AppKit can still report an ordered panel after a Space switch.
+        if NSApp.isHidden || !panel.isVisible || !panel.occlusionState.contains(.visible) || !panel.isOnActiveSpace {
+            panel.orderFrontRegardless()
+        }
     }
 
     func hide(owner: AnyObject) {

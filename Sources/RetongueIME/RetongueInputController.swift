@@ -17,6 +17,9 @@ final class RetongueInputController: IMKInputController {
     private let panelController = PreviewPanelController.shared
     private var displayed = ""
     private var active = false
+    private var edit: SelectionEdit?
+    private var editVisible = false
+    private var editWatch: Task<Void, Never>?
 
     override init!(server: IMKServer!, delegate: Any!, client inputClient: Any!) {
         super.init(server: server, delegate: delegate, client: inputClient)
@@ -37,6 +40,9 @@ final class RetongueInputController: IMKInputController {
             entry.tag = tag
             entry.state = checked ? .on : .off
         }
+        item("润色选中文字  \(SelectionAction.polish.shortcut)", action: #selector(polishSelection(_:)))
+        item("翻译选中文字  \(pair.label)  \(SelectionAction.translate.shortcut)", action: #selector(translateSelection(_:)))
+        menu.addItem(.separator())
         item("交换方向  \(pair.label)", action: #selector(swapLanguages(_:)))
         for source in [true, false] {
             menu.addItem(.separator())
@@ -47,6 +53,11 @@ final class RetongueInputController: IMKInputController {
             }
         }
         menu.addItem(.separator())
+        for (index, scene) in TranslationScene.allCases.enumerated() {
+            item("云端场景 · \(scene.title)", action: #selector(chooseScene(_:)), tag: 30 + index,
+                 checked: scene == service.scene)
+        }
+        menu.addItem(.separator())
         item("Retongue 设置…", action: #selector(openSettings(_:)))
         item("使用引导…", action: #selector(openGuide(_:)))
         item("检查更新…", action: #selector(checkForUpdates(_:)))
@@ -55,11 +66,22 @@ final class RetongueInputController: IMKInputController {
 
     @objc private func swapLanguages(_ sender: Any?) { service.select(service.direction.swapped) }
 
+    @objc private func polishSelection(_ sender: Any?) { beginSelection(.polish) }
+    @objc private func translateSelection(_ sender: Any?) { beginSelection(.translate) }
+
+    // IMKit wraps the selected item in a dictionary. AppKit sends it directly.
+    private func menuEntry(_ sender: Any?) -> NSMenuItem? {
+        (sender as? NSMenuItem) ?? ((sender as? NSDictionary)?[kIMKCommandMenuItemName] as? NSMenuItem)
+    }
+
+    @objc private func chooseScene(_ sender: Any?) {
+        guard let tag = menuEntry(sender)?.tag, tag >= 30,
+              TranslationScene.allCases.indices.contains(tag - 30) else { return }
+        service.selectScene(TranslationScene.allCases[tag - 30])
+    }
+
     @objc private func chooseLanguage(_ sender: Any?) {
-        // IMKit invokes menu actions with an info dictionary. AppKit can also
-        // send the item directly when this controller is the menu target.
-        let item = (sender as? NSDictionary)?[kIMKCommandMenuItemName] as? NSMenuItem
-        guard let entry = (sender as? NSMenuItem) ?? item,
+        guard let entry = menuEntry(sender),
               InputLanguage.allCases.indices.contains(entry.tag % 10) else { return }
         let language = InputLanguage.allCases[entry.tag % 10]
         var pair = service.direction
@@ -71,6 +93,7 @@ final class RetongueInputController: IMKInputController {
 
     @objc private func settingsChanged() {
         guard active else { return }
+        cancelSelection()
         if IsSecureEventInputEnabled() { discard(); return }
         if input?.pair == service.direction {
             // Do not replay the current composition to a newly chosen endpoint.
@@ -115,6 +138,7 @@ final class RetongueInputController: IMKInputController {
     }
 
     override func activateServer(_ sender: Any!) {
+        cancelSelection()
         activeClient = sender as? any IMKTextInput
         active = true
         RetongueApplicationDelegate.presentSetupIfNeeded()
@@ -144,6 +168,7 @@ final class RetongueInputController: IMKInputController {
     override func candidates(_ sender: Any!) -> [Any]! { [] }
 
     private func stop() {
+        cancelSelection()
         timer?.cancel()
         timer = nil
         session?.reset()
@@ -153,12 +178,14 @@ final class RetongueInputController: IMKInputController {
     private func discard() {
         input?.clear()
         displayed = ""
+        lastValidAnchor = nil
         stop()
     }
 
     private func end(_ text: String?, in client: (any IMKTextInput)?) {
         let wasMarked = !displayed.isEmpty
         displayed = ""
+        lastValidAnchor = nil
         stop()
         if let text {
             client?.insertText(text, replacementRange: Self.notFoundRange)
@@ -168,6 +195,142 @@ final class RetongueInputController: IMKInputController {
         }
     }
 
+    private var canEdit: Bool {
+        active && !IsSecureEventInputEnabled() && !SettingsWindow.shared.isEditing
+            && displayed.isEmpty && input?.state.phase == .idle
+    }
+
+    private func cancelSelection() {
+        guard editVisible || edit != nil else { return }
+        editWatch?.cancel()
+        editWatch = nil
+        editVisible = false
+        edit = nil
+        session?.reset()
+        SelectionPanel.shared.hide(owner: self)
+    }
+
+    private func selectedText(_ client: any IMKTextInput, _ range: NSRange) -> String? {
+        guard canEdit, client.selectedRange() == range else { return nil }
+        let value: NSAttributedString? = client.attributedSubstring(from: range)
+        guard canEdit, value?.length == range.length, client.selectedRange() == range else { return nil }
+        return value?.string
+    }
+
+    private func unchanged(_ request: SelectionEdit) -> Bool {
+        guard edit === request, canEdit, let client = activeClient else { return false }
+        let matches = request.matches(client as AnyObject, range: client.selectedRange(), allowed: canEdit) {
+            selectedText(client, $0)
+        }
+        return matches && edit === request && canEdit
+    }
+
+    private func beginSelection(_ action: SelectionAction) {
+        cancelSelection()
+        if IsSecureEventInputEnabled() { discard(); return }
+        guard canEdit, let client = activeClient else { NSSound.beep(); return }
+        let range = client.selectedRange()
+        guard canEdit else { return }
+        lastValidAnchor = nil
+        captureCaretAnchor(client: client)
+        if action == .translate && service.direction.direct {
+            selectionFailure("输入和输出语言相同，请切换方向或选择润色")
+            return
+        }
+        do {
+            let request = try SelectionEdit(client as AnyObject, range: range, allowed: canEdit) {
+                selectedText(client, $0)
+            }
+            guard canEdit, let session, session.setLanguages(service.direction) else {
+                selectionFailure("无法启动服务，请检查语言设置")
+                return
+            }
+            edit = request
+            let version = service.version
+            editWatch = Task { [weak self, weak request] in
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+                    guard let self, let request, self.edit === request else { return }
+                    guard self.canEdit, self.service.version == version,
+                          self.activeClient?.selectedRange() == request.range else {
+                        self.cancelSelection()
+                        return
+                    }
+                }
+            }
+            processSelection(request, action)
+        } catch let error as SelectionEdit.Failure {
+            selectionFailure(error.hint)
+        } catch {
+            selectionFailure("无法获取选中文字")
+        }
+    }
+
+    private func processSelection(_ request: SelectionEdit, _ action: SelectionAction) {
+        guard unchanged(request), let session else { cancelSelection(); return }
+        let title = action == .polish ? "原文润色" : "翻译  " + service.direction.label
+        let detail: String
+        switch session.currentRoute {
+        case .apple: detail = "Apple 本地"
+        case .builtIn: detail = "本机简繁转换"
+        case .cloud: detail = service.cloudName + " · " + service.scene.title
+        default: detail = "正在准备"
+        }
+        if let result = request.result {
+            session.reset()
+            showSelection(title, detail: detail, result: result)
+            return
+        }
+        guard let part = request.next else { cancelSelection(); return }
+        let current = request.completed
+        showSelection(title, detail: "\(detail)  ·  \(current + 1) / \(request.count)", working: true)
+        guard edit === request else { return }
+        session.translate(text: part, reading: "", polish: action == .polish, onRoute: {
+            [weak self, weak request] _ in
+            guard let self, let request, self.edit === request else { return }
+            if !self.unchanged(request) { self.cancelSelection() }
+        }) { [weak self, weak request] value, final, error in
+            guard final, let self, let request, self.edit === request, request.completed == current else { return }
+            guard self.unchanged(request) else { self.cancelSelection(); return }
+            if error {
+                let hint = value.replacingOccurrences(of: "回车重试", with: "按 \(action.shortcut) 重试")
+                self.selectionFailure(hint)
+                return
+            }
+            guard request.accept(value) else {
+                self.selectionFailure("没有收到完整结果，请重新选择")
+                return
+            }
+            self.processSelection(request, action)
+        }
+    }
+
+    private func selectionFailure(_ message: String) {
+        cancelSelection()
+        showSelection("原文已保留", detail: message)
+    }
+
+    private func showSelection(_ title: String, detail: String, result: String? = nil, working: Bool = false) {
+        guard canEdit, let client = activeClient else { cancelSelection(); return }
+        let anchor = lastValidAnchor ?? NSRect(origin: NSEvent.mouseLocation, size: .zero)
+        editVisible = true
+        SelectionPanel.shared.show(owner: self, anchor: anchor, level: client.windowLevel(),
+            title: title, detail: detail, result: result, working: working,
+            cancel: { [weak self] in self?.cancelSelection() },
+            confirm: { [weak self, weak request = edit] in
+                guard let self, let request, self.edit === request else { return }
+                self.confirmSelection()
+            })
+    }
+
+    private func confirmSelection() {
+        guard let request = edit, let result = request.result, unchanged(request),
+              let client = activeClient else { cancelSelection(); return }
+        cancelSelection()
+        guard canEdit, client.selectedRange() == request.range else { return }
+        client.insertText(result, replacementRange: request.range)
+    }
+
     override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
         guard let event, event.type == .keyDown, let input else { return false }
         if IsSecureEventInputEnabled() || SettingsWindow.shared.isEditing { discard(); return false }
@@ -175,6 +338,21 @@ final class RetongueInputController: IMKInputController {
         activeClient = client
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         active = true
+        let held = flags.intersection([.command, .control, .option, .shift])
+        if held == [.control, .option], let action = SelectionAction(keyCode: event.keyCode) {
+            guard input.state.phase == .idle, displayed.isEmpty else { return false }
+            if !event.isARepeat { beginSelection(action) }
+            return true
+        }
+        if editVisible {
+            if held.isEmpty && event.keyCode == 53 { cancelSelection(); return true }
+            if held.isEmpty && (event.keyCode == 36 || event.keyCode == 76) {
+                if edit?.result != nil { confirmSelection() }
+                else if edit == nil { cancelSelection() }
+                return true
+            }
+            cancelSelection()
+        }
         if flags.intersection([.command, .control, .option, .shift]) == [.control, .option],
            let digit = [29: 0, 18: 1, 19: 2, 20: 3, 21: 4][Int(event.keyCode)],
            let pair = service.direction.shortcut(digit) {
@@ -286,12 +464,22 @@ final class RetongueInputController: IMKInputController {
                                  replacementRange: Self.notFoundRange)
         }
         guard input.state.revision == state.revision else { return }
-        if marked.isEmpty { panelController.hide(owner: self); return }
+        if marked.isEmpty {
+            lastValidAnchor = nil
+            panelController.hide(owner: self)
+            return
+        }
         captureCaretAnchor(client: client)
         guard let anchor = lastValidAnchor else { panelController.hide(owner: self); return }
         let notice: String?
         switch session?.currentRoute {
-        case .cloud(fallback: true): notice = "本地不支持，已切至 " + service.cloudName
+        case .cloud(let fallback):
+            let label = service.scene == .daily ? nil : service.scene.title
+            if fallback {
+                notice = "本地不支持，已切至 " + service.cloudName + (label.map { " · " + $0 } ?? "")
+            } else {
+                notice = label
+            }
         case .apple: notice = "Apple 本地"
         default: notice = nil
         }
@@ -307,39 +495,35 @@ final class RetongueInputController: IMKInputController {
         }
     }
 
-    private func captureCaretAnchor(client: (any IMKTextInput)?) {
-        guard let client else { return }
-
-        var lineHeightRect = NSRect.zero
-        _ = client.attributes(
-            forCharacterIndex: 0,
-            lineHeightRectangle: &lineHeightRect
-        )
-
+    private func captureCaretAnchor(client: any IMKTextInput) {
         let markedRange = client.markedRange()
         let selectedRange = client.selectedRange()
-        let preferredRanges = displayed.isEmpty
-            ? [selectedRange, markedRange]
-            : [markedRange, selectedRange]
-        var candidates = [lineHeightRect]
-        for range in preferredRanges where range.location != NSNotFound {
+        var carets = [NSRect]()
+        var lastIndex: Int?
+        for range in [markedRange, selectedRange] where range.location != NSNotFound {
             let endLocation = range.location.addingReportingOverflow(range.length)
-            guard !endLocation.overflow else { continue }
+            guard !endLocation.overflow, endLocation.partialValue != NSNotFound,
+                  lastIndex != endLocation.partialValue else { continue }
+            lastIndex = endLocation.partialValue
 
             var actualRange = NSRange(location: NSNotFound, length: 0)
             let rect = client.firstRect(
                 forCharacterRange: NSRange(location: endLocation.partialValue, length: 0),
                 actualRange: &actualRange
             )
-            candidates.append(rect)
+            carets.append(rect)
         }
 
-        if let anchor = UnifiedPanelLayout.firstUsableAnchor(
-            candidates: candidates,
-            visibleFrames: NSScreen.screens.map(\.frame)
-        ) {
-            lastValidAnchor = anchor
+        let screens = NSScreen.screens.map(\.frame)
+        var line = NSRect.zero
+        if UnifiedPanelLayout.firstUsableAnchor(candidates: carets, visibleFrames: screens) == nil {
+            let index = markedRange.location == NSNotFound ? 0 : markedRange.location
+            _ = client.attributes(forCharacterIndex: index, lineHeightRectangle: &line)
         }
+        lastValidAnchor = UnifiedPanelLayout.candidateAnchor(
+            carets: carets, line: line, previous: lastValidAnchor,
+            pointer: NSEvent.mouseLocation, screens: screens
+        )
     }
 
     private func rimeKeyMapping(

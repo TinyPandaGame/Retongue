@@ -43,7 +43,7 @@ RETONGUE_RELEASE_FIXTURE="$PWD/.build/releases.json" swift test --filter UpdateC
 
 ## 打包
 
-当前预发布版本为 0.0.2。重复打包前，将要保留的同版本产物另存归档，避免覆盖已有的签名包和校验文件。
+当前预发布版本为 0.0.3。重复打包前，将要保留的同版本产物另存归档，避免覆盖已有的签名包和校验文件。
 
 运行 `./scripts/build-installer.sh release` 生成通用安装包和 SHA-256 校验文件，输出目录为 `.build/dist`。脚本会从最终安装包解出应用，逐个验证两个架构的最低系统版本和依赖路径，并检查签名完整性、构建路径和疑似密钥。
 

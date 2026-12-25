@@ -1,6 +1,7 @@
 //! HTTPS translation adapters. Never forward provider error bodies or URLs.
 use crate::{
     config::{ApiFormat, Config, ThinkingStyle},
+    game_format::GameFormat,
     language::Source,
 };
 use serde_json::{json, Value};
@@ -12,7 +13,9 @@ pub enum ConvertError {
     Timeout,
     Auth,
     Http(u16),
+    Response,
     Format,
+    GameFormat,
     Cancelled,
     MissingKey,
     Config,
@@ -22,7 +25,7 @@ impl ConvertError {
         match self {
             Self::Network | Self::Timeout => 1,
             Self::Auth => 2,
-            Self::Http(_) | Self::Format => 3,
+            Self::Http(_) | Self::Response | Self::Format | Self::GameFormat => 3,
             Self::Cancelled => 4,
             Self::Config | Self::MissingKey => 5,
         }
@@ -33,7 +36,9 @@ impl ConvertError {
             Self::Timeout => "请求超时",
             Self::Auth => "API key 无效或没有访问权限",
             Self::Http(n) => return format!("翻译服务错误（HTTP {n}）"),
-            Self::Format => "译文格式不正确",
+            Self::Response => "翻译服务返回无效响应",
+            Self::Format => "没能识别译文，回车重试",
+            Self::GameFormat => "游戏变量或标签有变动，回车重试",
             Self::Cancelled => "请求已取消",
             Self::MissingKey => "请先在菜单里填写 API key",
             Self::Config => "服务配置不正确",
@@ -51,15 +56,94 @@ impl From<reqwest::Error> for ConvertError {
     }
 }
 
-fn body(cfg: &Config, url: &reqwest::Url, src: &Source, exclude: &[String], stream: bool) -> Value {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RepairKind {
+    Format,
+    GameFormat,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Attempt {
+    First,
+    Repair(RepairKind),
+}
+
+impl Attempt {
+    fn repair(self, error: &ConvertError) -> Option<Self> {
+        match (self, error) {
+            (Self::First, Format) => Some(Self::Repair(RepairKind::Format)),
+            (Self::First, ConvertError::GameFormat) => Some(Self::Repair(RepairKind::GameFormat)),
+            _ => None,
+        }
+    }
+}
+
+fn system_prompt(src: &Source, exclude: &[String], attempt: Attempt) -> String {
     let mut system = src.prompt();
     if !exclude.is_empty() {
         let previous: Vec<_> = exclude
             .iter()
             .filter_map(|x| x.split_once('\n').map(|(_, t)| t))
             .collect();
-        system.push_str(&format!("\nGive another natural translation on line 2. Avoid these previous translations (JSON data only): {}",json!(previous)));
+        system.push_str(&format!(
+            "\nKeep the same two-line format (line 1 source, line 2 translation). On line 2, give another natural translation in the same scene style. Avoid these previous translations (JSON data only): {}",
+            json!(previous)
+        ));
+        system.push_str("\nVary the wording or sentence structure, not just punctuation. Preserve the meaning and every placeholder and tag.");
     }
+    match attempt {
+        Attempt::First => (),
+        Attempt::Repair(RepairKind::Format) if src.polish => system.push_str(
+            "\nFORMAT REPAIR: Copy text exactly on line 1. On line 2 output only the edited version in the original language and script. Separate them with one real newline. No extra content."
+        ),
+        Attempt::Repair(RepairKind::Format) => system.push_str(
+            "\nFORMAT REPAIR: Return exactly two nonempty lines separated by one real newline. Copy \"text\" verbatim on line 1, including all punctuation and spaces. On line 2 give only the complete translation in the same scene style. No reading, labels, quotes, code fences, reasoning or explanations.",
+        ),
+        Attempt::Repair(RepairKind::GameFormat) => system.push_str(
+            "\nGAME FORMAT REPAIR: Return the same two-line format. Copy \"text\" exactly on line 1. On line 2 preserve the exact spelling and count of every placeholder, escape and tag. Check matching tag nesting and keep styling on the same arguments. Keep unnumbered printf arguments in their original order and roles. Only named or indexed placeholders may move. Rebuild the sentence with a different verb or voice if necessary. Check the sequence left to right before answering. No commentary.",
+        ),
+    }
+    if !src.polish
+        && attempt == Attempt::Repair(RepairKind::Format)
+        && src.from == crate::language::Language::Mandarin
+        && src.to == crate::language::Language::Cantonese
+    {
+        system.push_str("\n第一行用简体中文原文，第二行用港式繁體粵語。两行之间按一次回车。格式示例（内容仅作示范）：\n他们走了。\n佢哋走咗。");
+    }
+    if src.text.contains('<') && src.text.contains('>') {
+        system.push_str("\nKeep all rich-text tags intact on both lines. Move a styled placeholder only together with its opening and closing tags.");
+    }
+    let positional = crate::game_format::positional_args(src);
+    if positional.len() > 1 {
+        system.push_str(&format!(
+            "\nLine 2 must use the unnumbered printf arguments in this order: {}. Choose natural phrasing that introduces each argument in that exact order and role, fronting the target or recipient clause when needed. Never reverse them.",
+            positional.join(" → ")
+        ));
+        if let (Attempt::Repair(RepairKind::GameFormat), [first, second]) =
+            (attempt, positional.as_slice())
+        {
+            if first.ends_with(['s', '@'])
+                && second.ends_with(['d', 'i', 'u', 'f'])
+                && !src.text.contains(['<', '{'])
+            {
+                system.push_str(&format!(
+                    "\nCorrection for entity-before-quantity: {second} before {first} is INVALID. Make {first} the subject of line 2 and describe what happens to it in the original action. The first token of the translated sentence must be {first}. Conjugate the verb from that perspective, then give {second} and its unit."
+                ));
+            }
+        }
+    }
+    system
+}
+
+fn body(
+    cfg: &Config,
+    url: &reqwest::Url,
+    src: &Source,
+    exclude: &[String],
+    stream: bool,
+    attempt: Attempt,
+) -> Value {
+    let system = system_prompt(src, exclude, attempt);
     let user = json!({"text":src.text,"reading":src.reading}).to_string();
     let model = cfg.model.as_str();
     let host = url.host_str().unwrap_or_default();
@@ -198,15 +282,24 @@ fn body(cfg: &Config, url: &reqwest::Url, src: &Source, exclude: &[String], stre
     result
 }
 
+fn request_timeout(cfg: &Config) -> Duration {
+    Duration::from_millis(if cfg.reasoning {
+        cfg.timeout_ms.max(45_000)
+    } else {
+        cfg.timeout_ms
+    })
+}
+
 fn request(
     client: &reqwest::Client,
     cfg: &Config,
     src: &Source,
     exclude: &[String],
     stream: bool,
+    attempt: Attempt,
 ) -> Result<reqwest::RequestBuilder, ConvertError> {
     let url = cfg.request_url(stream).map_err(|_| ConvertError::Config)?;
-    let payload = body(cfg, &url, src, exclude, stream);
+    let payload = body(cfg, &url, src, exclude, stream, attempt);
     let mut req = client.post(url);
     match cfg.api_format {
         ApiFormat::Chat | ApiFormat::Responses => req = req.bearer_auth(&cfg.api_key),
@@ -222,24 +315,61 @@ fn request(
             };
         }
     }
-    let timeout = if cfg.reasoning {
-        cfg.timeout_ms.max(45_000)
-    } else {
-        cfg.timeout_ms
-    };
-    Ok(req.timeout(Duration::from_millis(timeout)).json(&payload))
+    Ok(req.timeout(request_timeout(cfg)).json(&payload))
 }
 
 const MAX_BODY: usize = 256 * 1024;
-use ConvertError::Format;
+use ConvertError::{Format, Response};
 
 // The callback always carries both lines. Never display an incomplete first
 // line as a translation. A malformed final response invalidates any partials.
-fn contains_han(text: &str) -> bool {
-    text.chars().any(|c| {
-        matches!(c, '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' |
+fn is_han(c: char) -> bool {
+    matches!(c, '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' |
         '\u{f900}'..='\u{faff}' | '\u{20000}'..='\u{2fa1f}' | '\u{30000}'..='\u{3347f}')
-    })
+}
+
+fn contains_han(text: &str) -> bool {
+    text.chars().any(is_han)
+}
+
+// Some providers pad the echoed source before a Markdown line break.
+// Strip only surplus spaces after a byte-for-byte copy, never typed spaces.
+fn unpad_source<'a>(src: &Source, value: &'a str) -> std::borrow::Cow<'a, str> {
+    if let Some((padding, translation)) = value
+        .strip_prefix(&src.text)
+        .and_then(|s| s.split_once('\n'))
+    {
+        if !padding.is_empty() && padding.bytes().all(|b| b == b' ') {
+            return format!("{}\n{translation}", src.text).into();
+        }
+    }
+    value.into()
+}
+
+// Apply the same guard to previews and completed pairs. Only a Han-for-Han
+// correction can change line one, never punctuation, spaces, or literal input.
+fn valid_output(src: &Source, candidate: &str) -> bool {
+    let Some((first, second)) = candidate.split_once('\n') else {
+        return false;
+    };
+    if ["Line 2:", "Line 2：", "~~~", "```"]
+        .iter()
+        .any(|s| second.starts_with(s))
+    {
+        return false;
+    }
+    if first == src.text {
+        return true;
+    }
+    if src.verbatim_source() {
+        return false;
+    }
+    let mut expected = src.text.chars();
+    first.chars().all(|actual| {
+        expected
+            .next()
+            .is_some_and(|c| c == actual || (is_han(c) && is_han(actual)))
+    }) && expected.next().is_none()
 }
 
 fn pair(raw: &str, complete: bool, expect_han: bool) -> Result<Option<String>, ConvertError> {
@@ -249,12 +379,28 @@ fn pair(raw: &str, complete: bool, expect_han: bool) -> Result<Option<String>, C
     // Some compatible servers wrap reasoning inside the content string.
     let raw = if let Some(hidden) = raw.trim_start().strip_prefix("<think>") {
         match hidden.split_once("</think>") {
-            Some((_, visible)) => visible.trim_start(),
+            Some((_, visible)) => visible.trim_start_matches(['\r', '\n']),
             None => return if complete { Err(Format) } else { Ok(None) },
         }
     } else {
         raw
     };
+    // Do not leak a second reasoning block, including a tag split across SSE events.
+    if raw.contains('<') {
+        let lower = raw.to_ascii_lowercase();
+        for tag in ["<think>", "</think>"] {
+            if lower.contains(tag) {
+                return Err(Format);
+            }
+            if !complete
+                && lower
+                    .rfind('<')
+                    .is_some_and(|i| tag.starts_with(&lower[i..]))
+            {
+                return Ok(None);
+            }
+        }
+    }
     let normalized = raw.replace("\r\n", "\n");
     let trimmed = normalized.strip_suffix('\r').unwrap_or(&normalized);
     if trimmed.contains('\r') {
@@ -270,7 +416,7 @@ fn pair(raw: &str, complete: bool, expect_han: bool) -> Result<Option<String>, C
     if b.trim().is_empty() {
         return if complete { Err(Format) } else { Ok(None) };
     }
-    Ok(Some(format!("{}\n{}", a.trim(), b.trim())))
+    Ok(Some(format!("{}\n{}", a, b.trim())))
 }
 
 #[derive(Default)]
@@ -295,7 +441,7 @@ impl Stream {
         let mut consumed = 0;
         while let Some(n) = self.pending[consumed..].iter().position(|b| *b == b'\n') {
             let line = std::str::from_utf8(&self.pending[consumed..consumed + n])
-                .map_err(|_| Format)?
+                .map_err(|_| Response)?
                 .trim();
             consumed += n + 1;
             if line.is_empty()
@@ -306,14 +452,14 @@ impl Stream {
             {
                 continue;
             }
-            let data = line.strip_prefix("data:").ok_or(Format)?.trim();
+            let data = line.strip_prefix("data:").ok_or(Response)?.trim();
             if data == "[DONE]" && self.format == ApiFormat::Chat {
                 self.done = true;
                 break;
             }
-            let event: Value = serde_json::from_str(data).map_err(|_| Format)?;
+            let event: Value = serde_json::from_str(data).map_err(|_| Response)?;
             if !event["error"].is_null() {
-                return Err(Format);
+                return Err(Response);
             }
             let delta = self.read_event(&event)?;
             if !delta.is_empty() {
@@ -330,16 +476,16 @@ impl Stream {
         Ok(())
     }
     fn read_event(&mut self, event: &Value) -> Result<String, ConvertError> {
-        let event_type = || event["type"].as_str().ok_or(Format);
+        let event_type = || event["type"].as_str().ok_or(Response);
         let text = match self.format {
             ApiFormat::Chat => {
-                let choices = event["choices"].as_array().ok_or(Format)?;
+                let choices = event["choices"].as_array().ok_or(Response)?;
                 let Some(choice) = choices.first() else {
                     return Ok(String::new());
                 };
                 if let Some(reason) = choice["finish_reason"].as_str() {
                     if reason != "stop" {
-                        return Err(Format);
+                        return Err(Response);
                     }
                     self.stopped = true;
                 }
@@ -357,13 +503,13 @@ impl Stream {
                         .as_str()
                         .is_some_and(|s| s != "end_turn" && s != "stop_sequence") =>
                 {
-                    return Err(Format)
+                    return Err(Response)
                 }
                 "message_stop" => {
                     self.done = true;
                     None
                 }
-                "error" => return Err(Format),
+                "error" => return Err(Response),
                 _ => None,
             },
             ApiFormat::Responses => match event_type()? {
@@ -373,7 +519,7 @@ impl Stream {
                         .as_str()
                         .is_some_and(|s| s != "completed")
                     {
-                        return Err(Format);
+                        return Err(Response);
                     }
                     self.done = true;
                     if self.raw.is_empty() {
@@ -382,7 +528,7 @@ impl Stream {
                     None
                 }
                 "response.failed" | "response.incomplete" | "error" | "response.refusal.delta" => {
-                    return Err(Format)
+                    return Err(Response)
                 }
                 _ => None,
             },
@@ -390,7 +536,7 @@ impl Stream {
                 let candidate = &event["candidates"][0];
                 if let Some(reason) = candidate["finishReason"].as_str() {
                     if reason != "STOP" {
-                        return Err(Format);
+                        return Err(Response);
                     }
                     self.stopped = true;
                 }
@@ -405,7 +551,7 @@ impl Stream {
             self.feed(b"\n", partial)?;
         }
         if !(self.done || self.stopped) {
-            return Err(Format);
+            return Err(Response);
         }
         pair(&self.raw, true, self.expect_han)?.ok_or(Format)
     }
@@ -423,7 +569,7 @@ fn gemini_text(candidate: &Value) -> String {
 
 fn plain_text(format: ApiFormat, value: &Value) -> Result<String, ConvertError> {
     if !value["error"].is_null() {
-        return Err(Format);
+        return Err(Response);
     }
     match format {
         ApiFormat::Chat => {
@@ -432,17 +578,17 @@ fn plain_text(format: ApiFormat, value: &Value) -> Result<String, ConvertError> 
                 .as_str()
                 .is_some_and(|s| s != "stop")
             {
-                return Err(Format);
+                return Err(Response);
             }
             Ok(choice["message"]["content"]
                 .as_str()
-                .ok_or(Format)?
+                .ok_or(Response)?
                 .to_owned())
         }
         ApiFormat::Gemini => {
             let candidate = &value["candidates"][0];
             if candidate["finishReason"] != "STOP" {
-                return Err(Format);
+                return Err(Response);
             }
             Ok(gemini_text(candidate))
         }
@@ -451,11 +597,11 @@ fn plain_text(format: ApiFormat, value: &Value) -> Result<String, ConvertError> 
                 value["stop_reason"].as_str(),
                 Some("end_turn" | "stop_sequence")
             ) {
-                return Err(Format);
+                return Err(Response);
             }
             Ok(value["content"]
                 .as_array()
-                .ok_or(Format)?
+                .ok_or(Response)?
                 .iter()
                 .filter(|v| v["type"] == "text")
                 .filter_map(|v| v["text"].as_str())
@@ -463,11 +609,11 @@ fn plain_text(format: ApiFormat, value: &Value) -> Result<String, ConvertError> 
         }
         ApiFormat::Responses => {
             if value["status"] != "completed" {
-                return Err(Format);
+                return Err(Response);
             }
             Ok(value["output"]
                 .as_array()
-                .ok_or(Format)?
+                .ok_or(Response)?
                 .iter()
                 .filter(|v| v["type"] == "message")
                 .filter_map(|v| v["content"].as_array())
@@ -479,21 +625,90 @@ fn plain_text(format: ApiFormat, value: &Value) -> Result<String, ConvertError> 
     }
 }
 
+// Recheck cancellation before constructing each request, including when the
+// first attempt and a cancellation become ready during the same poll.
+async fn with_repair<Fut>(
+    mut cancel: tokio::sync::oneshot::Receiver<()>,
+    mut send: impl FnMut(Attempt) -> Fut,
+) -> Result<String, ConvertError>
+where
+    Fut: std::future::Future<Output = Result<String, ConvertError>>,
+{
+    let mut attempt = Attempt::First;
+    loop {
+        let result = tokio::select! {
+            biased;
+            _ = &mut cancel => return Err(ConvertError::Cancelled),
+            result = async { send(attempt).await } => result,
+        };
+        match result {
+            Err(ref error) => match attempt.repair(error) {
+                Some(next) => attempt = next,
+                None => return result,
+            },
+            Ok(_) => return result,
+        }
+    }
+}
+
 pub async fn convert(
     client: &reqwest::Client,
     cfg: &Config,
     src: &Source,
     exclude: &[String],
     stream: bool,
-    mut partial: impl FnMut(&str),
+    cancel: tokio::sync::oneshot::Receiver<()>,
+    partial: impl FnMut(&str),
 ) -> Result<String, ConvertError> {
-    if src.from == src.to {
+    if !src.polish && src.from == src.to {
         return Ok(src.text.clone());
     }
     if cfg.api_key.is_empty() {
         return Err(ConvertError::MissingKey);
     }
-    let mut resp = request(client, cfg, src, exclude, stream)?.send().await?;
+    let guard = GameFormat::new(src);
+    // The first request can preview valid output. A repair is atomic and silent.
+    let mut preview = guard.can_preview().then_some(partial);
+    let run = with_repair(cancel, |attempt| {
+        let mut callback = preview.take();
+        let guard = &guard;
+        async move {
+            let req = request(client, cfg, src, exclude, stream, attempt)?;
+            let mut publish = |value: &str| {
+                if let Some(cb) = &mut callback {
+                    let clean = unpad_source(src, value);
+                    if valid_output(src, &clean) {
+                        cb(&clean);
+                    }
+                }
+            };
+            let result = receive(req, cfg.api_format, &src.text, stream, &mut publish).await?;
+            let checked = guard.validate(result)?;
+            let clean = unpad_source(src, &checked);
+            if !valid_output(src, &clean) {
+                return Err(Format);
+            }
+            Ok(match clean {
+                std::borrow::Cow::Owned(clean) => clean,
+                std::borrow::Cow::Borrowed(_) => checked,
+            })
+        }
+    });
+    tokio::time::timeout(request_timeout(cfg), run)
+        .await
+        .map_err(|_| ConvertError::Timeout)?
+}
+
+// Broken transport, provider errors and truncated streams cannot be fixed by
+// changing the prompt. Only a malformed model answer is eligible for repair.
+async fn receive(
+    req: reqwest::RequestBuilder,
+    format: ApiFormat,
+    text: &str,
+    stream: bool,
+    publish: &mut impl FnMut(&str),
+) -> Result<String, ConvertError> {
+    let mut resp = req.send().await?;
     if !resp.status().is_success() {
         return Err(match resp.status().as_u16() {
             401 | 403 => ConvertError::Auth,
@@ -501,8 +716,8 @@ pub async fn convert(
         });
     }
     let mut size = 0;
-    let mut sse = Stream::for_source(&src.text);
-    sse.format = cfg.api_format;
+    let mut sse = Stream::for_source(text);
+    sse.format = format;
     // Accept servers that return a single JSON result even when streaming was requested.
     let stream = stream
         && !resp
@@ -514,10 +729,10 @@ pub async fn convert(
     while let Some(chunk) = resp.chunk().await? {
         size += chunk.len();
         if size > MAX_BODY {
-            return Err(Format);
+            return Err(Response);
         }
         if stream {
-            sse.feed(&chunk, &mut partial)?;
+            sse.feed(&chunk, publish)?;
             if sse.done {
                 break;
             }
@@ -525,22 +740,515 @@ pub async fn convert(
             plain.extend_from_slice(&chunk)
         }
     }
-    if stream {
-        return sse.finish(&mut partial);
-    }
-    let response: Value = serde_json::from_slice(&plain).map_err(|_| Format)?;
-    pair(
-        &plain_text(cfg.api_format, &response)?,
-        true,
-        sse.expect_han,
-    )?
-    .ok_or(Format)
+    let result = if stream {
+        sse.finish(publish)?
+    } else {
+        let response: Value = serde_json::from_slice(&plain).map_err(|_| Response)?;
+        pair(&plain_text(format, &response)?, true, sse.expect_han)?.ok_or(Format)?
+    };
+    Ok(result)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::language::Language::*;
+    #[test]
+    fn provider_padding_does_not_change_the_first_line() {
+        let source = Source {
+            text: "  请确认  ".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            unpad_source(&source, "  请确认    \nPlease confirm."),
+            "  请确认  \nPlease confirm."
+        );
+        for invalid in [
+            "请确认\nPlease confirm.",
+            "请确认！\nOK",
+            "Line 1: 请确认\nOK",
+        ] {
+            assert!(!valid_output(&source, &unpad_source(&source, invalid)));
+        }
+    }
+    #[test]
+    fn polish_does_not_inherit_a_translation_target_or_allow_source_changes() {
+        for scene in [
+            crate::language::Scene::Daily,
+            crate::language::Scene::Formal,
+            crate::language::Scene::Game,
+            crate::language::Scene::Banter,
+        ] {
+            let src = Source {
+                text: "明天開會".into(),
+                from: Mandarin,
+                to: Cantonese,
+                scene,
+                polish: true,
+                ..Default::default()
+            };
+            for attempt in [
+                Attempt::First,
+                Attempt::Repair(RepairKind::Format),
+                Attempt::Repair(RepairKind::GameFormat),
+            ] {
+                let system = system_prompt(&src, &[], attempt);
+                assert!(system.contains("Do not translate"));
+                assert!(!system.contains("Target (line 2 only)") && !system.contains(&src.text));
+                assert!(valid_output(&src, "明天開會\n明天開會。"));
+                assert!(!valid_output(&src, "明天开会\n明天開會。"));
+            }
+        }
+    }
+    #[tokio::test]
+    async fn cancellation_at_the_repair_boundary_prevents_a_second_send() {
+        for error in [Format, ConvertError::GameFormat] {
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let mut stop = Some((tx, error));
+            let mut calls = Vec::new();
+            let result = with_repair(rx, |attempt| {
+                calls.push(attempt);
+                let (tx, error) = stop.take().expect("unexpected retry");
+                async move {
+                    tokio::task::yield_now().await;
+                    tx.send(()).unwrap();
+                    Err(error)
+                }
+            })
+            .await;
+            assert_eq!(result, Err(ConvertError::Cancelled));
+            assert_eq!(calls, [Attempt::First]);
+        }
+    }
+
+    #[tokio::test]
+    async fn cancellation_and_retry_limits_apply_before_building_the_request() {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        drop(tx);
+        let result = with_repair(rx, |_| async { panic!("already cancelled") }).await;
+        assert_eq!(result, Err(ConvertError::Cancelled));
+        for (error, kind) in [
+            (Format, RepairKind::Format),
+            (ConvertError::GameFormat, RepairKind::GameFormat),
+        ] {
+            let (_tx, rx) = tokio::sync::oneshot::channel();
+            let mut calls = Vec::new();
+            let mut first = Some(error);
+            let result = with_repair(rx, |attempt| {
+                calls.push(attempt);
+                std::future::ready(Err(first.take().unwrap_or(Format)))
+            })
+            .await;
+            assert_eq!(result, Err(Format));
+            assert_eq!(calls, [Attempt::First, Attempt::Repair(kind)]);
+        }
+    }
+
+    #[test]
+    fn all_adapters_keep_source_and_variant_data_through_both_repairs() {
+        let src = Source {
+            text: "交给 %s 共 %d 个道具".into(),
+            reading: "jiao gei".into(),
+            scene: crate::language::Scene::Game,
+            ..Default::default()
+        };
+        for api_format in [
+            ApiFormat::Messages,
+            ApiFormat::Gemini,
+            ApiFormat::Responses,
+            ApiFormat::Chat,
+        ] {
+            let cfg = Config {
+                api_format,
+                ..Default::default()
+            };
+            for stream in [true, false] {
+                for exclude in [vec![], vec!["old source\nOld \"option\"".to_owned()]] {
+                    for attempt in [
+                        Attempt::First,
+                        Attempt::Repair(RepairKind::Format),
+                        Attempt::Repair(RepairKind::GameFormat),
+                    ] {
+                        let b = body(
+                            &cfg,
+                            &cfg.request_url(stream).unwrap(),
+                            &src,
+                            &exclude,
+                            stream,
+                            attempt,
+                        );
+                        let (sys, user) = match api_format {
+                            ApiFormat::Chat => {
+                                (&b["messages"][0]["content"], &b["messages"][1]["content"])
+                            }
+                            ApiFormat::Messages => (&b["system"], &b["messages"][0]["content"]),
+                            ApiFormat::Gemini => (
+                                &b["systemInstruction"]["parts"][0]["text"],
+                                &b["contents"][0]["parts"][0]["text"],
+                            ),
+                            ApiFormat::Responses => (&b["instructions"], &b["input"]),
+                        };
+                        assert_eq!(
+                            serde_json::from_str::<Value>(user.as_str().unwrap()).unwrap(),
+                            json!({"text":src.text,"reading":src.reading})
+                        );
+                        let sys = sys.as_str().unwrap();
+                        assert!(sys.contains("%s → %d") && !sys.contains("old source"));
+                        assert_eq!(sys.contains(r#"["Old \"option\""]"#), !exclude.is_empty());
+                        assert_eq!(
+                            sys.contains("\nFORMAT REPAIR:"),
+                            attempt == Attempt::Repair(RepairKind::Format)
+                        );
+                        assert_eq!(
+                            sys.contains("\nGAME FORMAT REPAIR:"),
+                            attempt == Attempt::Repair(RepairKind::GameFormat)
+                        );
+                        if attempt == Attempt::Repair(RepairKind::GameFormat) {
+                            assert!(
+                                sys.contains("matching tag nesting")
+                                    && sys.contains("original order and roles")
+                            );
+                        }
+                        if api_format == ApiFormat::Chat {
+                            assert_eq!(
+                                b["temperature"],
+                                json!(if exclude.is_empty() { 0.3_f32 } else { 0.8_f32 })
+                            );
+                        } else {
+                            assert!(
+                                b.get("temperature").is_none()
+                                    && b["generationConfig"].get("temperature").is_none()
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+    #[test]
+    fn alternate_requests_keep_two_lines_without_forcing_a_recipient() {
+        let src = Source {
+            text: "对 %s 造成 %d 点伤害".into(),
+            scene: crate::language::Scene::Game,
+            ..Default::default()
+        };
+        let cfg = Config::default();
+        let v = body(
+            &cfg,
+            &cfg.endpoint().unwrap(),
+            &src,
+            &["原句\nOld option".into()],
+            true,
+            Attempt::First,
+        );
+        let system = v["messages"][0]["content"].as_str().unwrap();
+        assert!(!system.contains("START line 2") && !system.contains("almost ready"));
+        assert!(system.contains("same two-line format") && system.contains("same scene style"));
+        assert!(system.contains("%s → %d") && system.contains("Old option"));
+    }
+
+    #[test]
+    fn hidden_thinking_never_appears_in_the_translation_line() {
+        let mut s = Stream::for_source("按键");
+        let mut published = Vec::new();
+        for delta in ["按键\nKey", "<thi", "nk>secret"] {
+            let event = format!(
+                "data: {}\n",
+                json!({"choices":[{"delta":{"content":delta}}]})
+            );
+            if s.feed(event.as_bytes(), &mut |p| published.push(p.to_string()))
+                .is_err()
+            {
+                break;
+            }
+        }
+        assert_eq!(published, ["按键\nKey"]);
+        assert!(pair("按键\nKey<think>secret</think>", true, true).is_err());
+    }
+
+    #[test]
+    fn line_one_preserves_non_han_and_english_and_rejects_wrappers() {
+        let src = Source {
+            text: "  你用 GitHub 吗？ ".into(),
+            reading: "niyong ma ?".into(),
+            ..Default::default()
+        };
+        let ok = "  你用 GitHub 吗？ \nDo you use GitHub?";
+        let parsed = pair(ok, true, true).unwrap().unwrap();
+        assert_eq!(parsed, ok);
+        assert!(valid_output(&src, &parsed));
+        for bad in [
+            ok.replace("GitHub", "Github"),
+            ok.replace(" 吗", "吗"),
+            ok.replace('？', ""),
+            ok.replace("Do you", "Line 2: Do you"),
+            ok.replace("Do you", "~~~Do you"),
+        ] {
+            assert!(!valid_output(&src, &bad));
+        }
+        let english = Source {
+            text: "Run QA!".into(),
+            from: English,
+            to: Mandarin,
+            ..Default::default()
+        };
+        assert!(valid_output(&english, "Run QA!\n执行 QA！"));
+        assert!(!valid_output(&english, "run QA!\n执行 QA！"));
+        let typo = Source {
+            text: "我玩颠倒".into(),
+            reading: "wowandiandao".into(),
+            ..Default::default()
+        };
+        assert!(valid_output(&typo, "我晚点到\nI'll be there later."));
+    }
+
+    #[test]
+    fn cantonese_translation_cannot_rewrite_either_source_script() {
+        for (from, to, text, changed) in [
+            (Mandarin, Cantonese, "等技能冷却", "等技能冷卻"),
+            (Cantonese, English, "佢哋走先", "他们先走"),
+        ] {
+            let src = Source {
+                from,
+                to,
+                text: text.into(),
+                reading: "joined".into(),
+                ..Default::default()
+            };
+            assert!(valid_output(&src, &format!("{text}\nOK")));
+            assert!(!valid_output(&src, &format!("{changed}\nOK")));
+        }
+    }
+
+    #[test]
+    fn repair_subject_hint_is_only_for_unstyled_entity_quantity_pairs() {
+        let mut src = Source {
+            scene: crate::language::Scene::Game,
+            ..Default::default()
+        };
+        for (text, eligible) in [
+            ("增加 %@ 的 %i 点能量", true),
+            ("给 %s 发放 %d 个奖励", true),
+            ("将 %d 个奖励给 %s", false),
+            ("使用 %s 和 %s", false),
+            ("给 <b>%s</b> 加 %d 分", false),
+            ("给 {0} 和 %s 各 %d 个", false),
+            ("支付 %1$s 共 %2$d", false),
+            ("给 %s 共 %d 个，余 %d 个", false),
+        ] {
+            src.text = text.into();
+            for a in [
+                Attempt::First,
+                Attempt::Repair(RepairKind::Format),
+                Attempt::Repair(RepairKind::GameFormat),
+            ] {
+                let system = system_prompt(&src, &[], a);
+                assert_eq!(
+                    system.contains("the subject of line 2"),
+                    eligible && a == Attempt::Repair(RepairKind::GameFormat)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn cantonese_example_is_only_for_a_format_repair() {
+        let src = Source {
+            to: Cantonese,
+            ..Default::default()
+        };
+        for a in [
+            Attempt::First,
+            Attempt::Repair(RepairKind::GameFormat),
+            Attempt::Repair(RepairKind::Format),
+        ] {
+            assert_eq!(
+                system_prompt(&src, &[], a).contains("佢哋走咗。"),
+                a == Attempt::Repair(RepairKind::Format)
+            );
+        }
+    }
+    #[test]
+    fn printf_hint_is_limited_to_sequential_arguments_in_games() {
+        let mut src = Source {
+            text: "交给 %s 共 %d 个 %1$s，进度 50%%，奖励 %@".into(),
+            ..Default::default()
+        };
+        assert!(crate::game_format::positional_args(&src).is_empty());
+        src.scene = crate::language::Scene::Game;
+        assert_eq!(
+            crate::game_format::positional_args(&src),
+            ["%s", "%d", "%@"]
+        );
+        let cfg = Config::default();
+        for attempt in [Attempt::First, Attempt::Repair(RepairKind::GameFormat)] {
+            let v = body(&cfg, &cfg.endpoint().unwrap(), &src, &[], true, attempt);
+            let prompt = v["messages"][0]["content"].as_str().unwrap();
+            assert!(prompt.contains("%s → %d → %@") && !prompt.contains(&src.text));
+        }
+    }
+
+    #[test]
+    fn only_model_format_failures_are_repaired_once() {
+        for err in [
+            Format,
+            ConvertError::GameFormat,
+            Response,
+            ConvertError::Network,
+            ConvertError::Timeout,
+            ConvertError::Http(429),
+            ConvertError::Http(500),
+            ConvertError::Auth,
+            ConvertError::Cancelled,
+            ConvertError::MissingKey,
+            ConvertError::Config,
+        ] {
+            assert_eq!(
+                Attempt::First.repair(&err).is_some(),
+                matches!(err, Format | ConvertError::GameFormat)
+            );
+            assert!(Attempt::Repair(RepairKind::Format).repair(&err).is_none());
+            assert!(Attempt::Repair(RepairKind::GameFormat)
+                .repair(&err)
+                .is_none());
+        }
+    }
+
+    #[test]
+    fn repair_keeps_the_json_scene_and_alternative_without_echoing_a_failed_reply() {
+        let src = Source {
+            text: "帮我写个脚本".into(),
+            reading: "bangwo xiege jiaoben".into(),
+            scene: crate::language::Scene::Game,
+            ..Default::default()
+        };
+        let cfg = Config::default();
+        let payload = |attempt| {
+            body(
+                &cfg,
+                &cfg.endpoint().unwrap(),
+                &src,
+                &["原文\nExisting".into()],
+                true,
+                attempt,
+            )
+        };
+        let first = payload(Attempt::First);
+        let retry = payload(Attempt::Repair(RepairKind::Format));
+        assert_eq!(first["messages"][1], retry["messages"][1]);
+        let system = retry["messages"][0]["content"].as_str().unwrap();
+        assert!(system.starts_with(first["messages"][0]["content"].as_str().unwrap()));
+        assert!(
+            system.contains("FORMAT REPAIR")
+                && system.contains("Existing")
+                && system.contains("Title Case")
+        );
+        assert!(!system.contains(&src.text));
+    }
+
+    #[test]
+    fn game_text_is_checked_before_preview_and_cache() {
+        use crate::language::Scene;
+        let mut src = Source {
+            text: r"获得 <color=#FF0>{0}</color> 金币\n{player} %1$d %s".into(),
+            scene: Scene::Game,
+            ..Default::default()
+        };
+        {
+            let guard = GameFormat::new(&src);
+            assert!(!guard.can_preview());
+            let valid = r"Earn <color=#FF0>{0}</color> coins\n{player} %1$d %s";
+            let reply = |text: &str| format!("{}\n{text}", src.text);
+            assert!(guard.validate(reply(valid)).is_ok());
+            for broken in [
+                "{0}",
+                "{player}",
+                r"\n",
+                "%1$d",
+                "%s",
+                "</color>",
+                "<color=#FF0>",
+            ] {
+                assert_eq!(
+                    guard.validate(reply(&valid.replace(broken, ""))),
+                    Err(ConvertError::GameFormat)
+                );
+            }
+            assert_eq!(
+                guard.validate(reply(&valid.replace("{0}", "{1}"))),
+                Err(ConvertError::GameFormat)
+            );
+            assert!(guard.validate(reply(&format!("{valid} %s"))).is_err());
+        }
+        src.scene = Scene::Daily;
+        assert!(GameFormat::new(&src).can_preview());
+        src.scene = Scene::Game;
+        src.text = "HP < 20% 时生效".into();
+        assert!(GameFormat::new(&src).can_preview());
+    }
+
+    #[test]
+    fn scene_is_shared_by_every_adapter_and_alternative() {
+        use crate::language::Scene;
+        let mut src = Source {
+            text: "再来一次".into(),
+            reading: "zai lai yi ci".into(),
+            ..Default::default()
+        };
+        let daily = src.prompt();
+        assert!(daily.contains("native speaker would actually type in everyday chat"));
+        for (scene, expected) in [
+            (
+                Scene::Game,
+                ["Title Case", "buttons", "quests", "dialogue", "emotion"].as_slice(),
+            ),
+            (
+                Scene::Formal,
+                &["professional", "business email", "workplace"],
+            ),
+            (Scene::Banter, &["slang", "teasing", "sarcasm", "profanity"]),
+        ] {
+            src.scene = scene;
+            for format in [
+                ApiFormat::Chat,
+                ApiFormat::Responses,
+                ApiFormat::Messages,
+                ApiFormat::Gemini,
+            ] {
+                let cfg = Config {
+                    api_format: format,
+                    ..Default::default()
+                };
+                for exclude in [vec![], vec!["再来一次\nOne more time".to_owned()]] {
+                    let request = body(
+                        &cfg,
+                        &cfg.endpoint().unwrap(),
+                        &src,
+                        &exclude,
+                        true,
+                        Attempt::First,
+                    );
+                    let prompt = match format {
+                        ApiFormat::Chat => &request["messages"][0]["content"],
+                        ApiFormat::Responses => &request["instructions"],
+                        ApiFormat::Messages => &request["system"],
+                        ApiFormat::Gemini => &request["systemInstruction"]["parts"][0]["text"],
+                    }
+                    .as_str()
+                    .unwrap();
+                    for term in expected {
+                        assert!(prompt.contains(term), "missing scene instruction: {term}");
+                    }
+                    assert!(prompt.contains("two nonempty lines"));
+                    assert_eq!(prompt.contains("give another"), !exclude.is_empty());
+                    assert!(!prompt.contains("native speaker would actually type in everyday chat"));
+                }
+            }
+        }
+        src.scene = Scene::Daily;
+        assert_eq!(src.prompt(), daily);
+    }
+
     #[test]
     fn request_is_data_and_only_official_host_gets_thinking() {
         let mut cfg = Config::default();
@@ -571,7 +1279,14 @@ mod tests {
         ] {
             src.from = a;
             src.to = b;
-            let v = body(&cfg, &cfg.endpoint().unwrap(), &src, &[], true);
+            let v = body(
+                &cfg,
+                &cfg.endpoint().unwrap(),
+                &src,
+                &[],
+                true,
+                Attempt::First,
+            );
             assert_eq!(v["thinking"]["type"], "disabled");
             let system = v["messages"][0]["content"].as_str().unwrap();
             assert!(system.contains(left) && system.contains(right) && !system.contains(&src.text));
@@ -580,9 +1295,16 @@ mod tests {
             assert_eq!(user, json!({"text":src.text,"reading":src.reading}));
         }
         cfg.base_url = "https://api.deepseek.com.invalid/v1".into();
-        assert!(body(&cfg, &cfg.endpoint().unwrap(), &src, &[], false)
-            .get("thinking")
-            .is_none());
+        assert!(body(
+            &cfg,
+            &cfg.endpoint().unwrap(),
+            &src,
+            &[],
+            false,
+            Attempt::First
+        )
+        .get("thinking")
+        .is_none());
     }
 
     #[test]
@@ -632,9 +1354,9 @@ mod tests {
                 b"data: {\"choices\":[{\"finish_reason\":\"length\"}]}\n",
                 &mut |_| {}
             ),
-            Err(Format)
+            Err(Response)
         );
-        assert_eq!(stream.finish(&mut |_| {}), Err(Format));
+        assert_eq!(stream.finish(&mut |_| {}), Err(Response));
     }
 }
 
@@ -666,7 +1388,7 @@ mod provider_tests {
                     reasoning,
                     ..Config::default()
                 };
-                let req = request(&client, &cfg, &Source::default(), &[], true)
+                let req = request(&client, &cfg, &Source::default(), &[], true, Attempt::First)
                     .unwrap()
                     .build()
                     .unwrap();
@@ -786,6 +1508,7 @@ mod provider_tests {
                     &Source::default(),
                     &[],
                     true,
+                    Attempt::First,
                 );
                 assert_eq!(
                     payload.pointer(field),
@@ -814,7 +1537,8 @@ mod provider_tests {
                 &cfg.endpoint().unwrap(),
                 &Source::default(),
                 &[],
-                true
+                true,
+                Attempt::First
             )["enable_thinking"],
             false
         );
@@ -869,7 +1593,7 @@ mod provider_tests {
                     ..Stream::default()
                 }
                 .finish(&mut |_| {}),
-                Err(Format)
+                Err(Response)
             );
         }
         assert_eq!(pair("<think>hidden\nprivate", false, false), Ok(None));
@@ -904,7 +1628,7 @@ mod provider_tests {
             assert_eq!(plain_text(format, &response).unwrap(), "你好\nHi");
             assert_eq!(
                 plain_text(format, &json!({"error":{"message":"secret"}})),
-                Err(Format)
+                Err(Response)
             );
         }
     }

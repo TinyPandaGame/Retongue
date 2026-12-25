@@ -65,6 +65,7 @@ enum SettingsProvider: Hashable {
 struct SettingsForm: View {
     private let service: TranslationService
     @State private var pair: LanguagePair
+    @State private var scene: TranslationScene
     @State private var draft: ServiceDraft
     @State private var saved: [ServiceSettings]
     @State private var provider: SettingsProvider
@@ -90,6 +91,7 @@ struct SettingsForm: View {
         self.goBack = goBack
         self.onSaved = onSaved
         _pair = State(initialValue: service.direction)
+        _scene = State(initialValue: service.scene)
         _draft = State(initialValue: ServiceDraft(config: service.settings))
         _provider = State(initialValue: SettingsProvider(service: service))
         _saved = State(initialValue: saved)
@@ -189,6 +191,7 @@ struct SettingsForm: View {
         .onChange(of: pair) { _ in reset(); draft.revealed = false }
         .onReceive(NotificationCenter.default.publisher(for: TranslationService.changed)) { _ in
             if pair != service.direction { pair = service.direction }
+            if scene != service.scene { scene = service.scene; reset() }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
             draft.revealed = false
@@ -243,6 +246,7 @@ struct SettingsForm: View {
                 .help(provider == .unconfigured ? "选择本地或云端翻译" : useApple ? "使用系统语言包翻译" : draft.format.name)
             }
             if case .cloud = provider { cloudRows }
+            if useApple, case .cloud = localRoute { sceneRow }
         }
         switch provider {
         case .unconfigured:
@@ -330,6 +334,26 @@ struct SettingsForm: View {
         }
     }
 
+    private var sceneRow: some View {
+        GridRow {
+            Text("云端场景")
+            HStack(spacing: 10) {
+                Picker("云端场景", selection: $scene) {
+                    ForEach(TranslationScene.allCases, id: \.self) { choice in
+                        Text(choice.title).tag(choice)
+                    }
+                }
+                .labelsHidden().frame(width: 122)
+                .accessibilityIdentifier("Retongue.Scene")
+                .onChange(of: scene) { _ in reset() }
+                Text(scene.hint).font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+            .help("只影响云端意译。Apple 本地翻译、同语输入和简繁转换保持原样。")
+        }
+    }
+
     @ViewBuilder private var cloudRows: some View {
         if draft.provider == .custom {
             GridRow {
@@ -363,6 +387,7 @@ struct SettingsForm: View {
             Text("模型")
             modelPicker
         }
+        if !pair.canUseWithoutKey { sceneRow }
         GridRow {
             Text("推理")
             HStack(spacing: 10) {
@@ -411,7 +436,7 @@ struct SettingsForm: View {
         Divider()
         VStack(alignment: .leading, spacing: 6) {
             Label("隐私说明", systemImage: "lock").font(.headline)
-            Text("云端翻译会把你选好的文字和读音发送到上方地址。密钥按地址和接口格式分开保存。Retongue 不保存输入内容，也不读取密码框。")
+            Text("云端翻译会发送当前输入和读音。主动润色或翻译选区时，会把选中文字发到上方地址。密钥按地址和接口格式分开保存。不保存输入内容，不读取密码框。")
                 .lineSpacing(3).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -507,14 +532,15 @@ struct SettingsForm: View {
         }
         if !test && useApple {
             guard canSave else { return }
-            service.chooseLocal(pair: pair)
+            service.chooseLocal(pair: pair, scene: scene)
             status = "已保存翻译设置"
             failed = false
             onSaved?(pair)
             return
         }
         let target = test ? TranslationService() : service
-        if let error = target.apply(draft.config, key: key, save: !test, pair: test ? nil : pair) {
+        if let error = target.apply(draft.config, key: key, save: !test,
+                                    pair: test ? nil : pair, scene: scene) {
             status = error
             failed = true
             return

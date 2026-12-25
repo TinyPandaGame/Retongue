@@ -204,14 +204,15 @@ class Guide:
         self.text(442, 553, "简体和繁体用拼音，粤语用粤拼。可在输入法菜单选语言。", 13, "Body", MUTED)
 
         self.line((LEFT, 570), (RIGHT, 570))
-        self.text(LEFT, 596, "切换语言（可选）", 14, "Heading", INK)
-        self.text(173, 596, "Control + Option + 数字", 14, "Heading", AMBER)
-        self.text(351, 596, "0 切换拼音和粤拼输入。切换输出用 1 简体、2 粤语、3 英文、4 繁体。", 13)
+        self.text(LEFT, 595, "选区操作", 14, "Heading", AMBER)
+        self.text(125, 595, "选中文字或按 ⌘A 全选。按住 Control + Option，按 P 云端润色，按 T 翻译。回车替换，Esc 取消。", 13)
+        self.text(LEFT, 616, "切换语言", 14, "Heading", INK)
+        self.text(125, 616, "Control + Option + 0 切换拼音和粤拼输入。切换输出用 1 简体、2 粤语、3 英文、4 繁体。", 13)
         self.c.showPage()
 
     def help(self):
         self.page(3, "服务、隐私与卸载",
-                  "从输入法菜单重开「使用引导…」，或打开「Retongue 设置…」调整语言和服务，再点「保存设置」。")
+                  "在输入法菜单选择云端场景。日常沟通、游戏用语、正式场合和轻松调侃都适用于翻译和润色。")
         self.line((420, 183), (420, 500))
         self.text(LEFT, 196, "云端服务与自定义接口", 17, "Heading", INK)
         self.lines(LEFT, 219, "从下拉菜单选服务商和模型，填入该厂商的 API key。",
@@ -226,8 +227,8 @@ class Guide:
                    "改好后点「保存并试用」或「保存设置」。", limit=405, size=13.5, leading=18)
         self.text(LEFT, 423, "隐私与密钥", 17, "Heading", INK)
         self.lines(LEFT, 445, "密钥按地址和接口格式分别保存在本机钥匙串。",
-                   "云端服务会收到选好的文字和读音。点「运行示例」",
-                   "只发送固定示例和读音。Retongue 不保存原文、",
+                   "云端翻译会发送选好的文字和读音。对选区执行",
+                   "云端润色或翻译时会发送选中文字。不保存原文、",
                    "读音和译文，也不读取或发送密码框里的内容。", limit=405, size=13.5, leading=18)
         for y, question, answers in [
             (196, "如何下载 Apple 语言包？", (

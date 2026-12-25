@@ -105,7 +105,8 @@ struct LocalTranslation {
     // Use an existing visible view. Never activate a new window while typing.
     @available(macOS 15, *)
     @MainActor private static func translateUsingView(_ text: String, pair: LanguagePair) async throws -> String {
-        guard let host = SettingsWindow.shared.translationHost ?? PreviewPanelController.shared.translationHost
+        guard let host = SettingsWindow.shared.translationHost ?? SelectionPanel.shared.translationHost
+                ?? PreviewPanelController.shared.translationHost
         else { throw Failure.unavailable }
         let (results, output) = AsyncThrowingStream<String, Error>.makeStream()
         let taskView = NSHostingView(rootView: Color.clear.frame(width: 1, height: 1)

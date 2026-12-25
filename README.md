@@ -7,8 +7,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/TinyPandaGame/Retongue/releases/download/v0.0.2/Retongue-0.0.2-macOS-universal.dmg"><strong>下载 DMG</strong></a>
-  &nbsp; · &nbsp; <a href="https://github.com/TinyPandaGame/Retongue/releases/tag/v0.0.2">0.0.2 预发布</a>
+  <a href="https://github.com/TinyPandaGame/Retongue/releases/download/v0.0.3/Retongue-0.0.3-macOS-universal.dmg"><strong>下载 DMG</strong></a>
+  &nbsp; · &nbsp; <a href="https://github.com/TinyPandaGame/Retongue/releases/tag/v0.0.3">0.0.3 预发布</a>
   &nbsp; · &nbsp; <a href="docs/guide.md">使用指南</a>
 </p>
 
@@ -47,6 +47,19 @@
 
 选完英文，停下来想一想也没关系。**按回车翻译整句，等译文完整显示后再按回车上屏。** 想保留自己打的原文，按 <kbd>Shift</kbd> + <kbd>回车</kbd>。
 
+## 已经写好的文字也能改
+
+选中一段文字，或按 <kbd>⌘A</kbd> 全选，再用下面的快捷键。也可以直接从 Retongue 的输入法菜单选择操作。
+
+| 想做什么 | 快捷键 | 处理方式 |
+| --- | --- | --- |
+| 用原来的语言润色 | <kbd>⌃⌥P</kbd> | 云端模型按当前场景调整措辞 |
+| 把选中文字译成另一种语言 | <kbd>⌃⌥T</kbd> | 使用当前翻译方向和服务，简繁转换在本机完成 |
+
+先看预览，按 **回车** 用纯文本替换选区，按 **Esc** 取消。保留换行和缩进。仅按全选不会发出请求。[查看选区限制](docs/guide.md#润色或翻译已经写好的文字)
+
+云端支持四种场景。平常用「日常沟通」，写游戏对白或按钮选「游戏用语」，写邮件选「正式场合」，和朋友聊天可以试试「轻松调侃」。[查看场景示例和游戏变量保护](docs/guide.md#切换云端翻译场景)
+
 ## 选本地翻译，还是云端模型？
 
 简体中文、繁体中文、英文和粤语都可以设为输入或输出语言。点双箭头就能对调方向。拼音、粤拼、英文输入和简繁转换都在本机完成，无需 API key。
@@ -72,11 +85,11 @@
   </tr>
 </table>
 
-**哪些内容会发到云端？** 云端翻译会把当前选好的文字和读音发给所选服务商。若系统版本或翻译方向不支持 Apple 翻译，且已保存云端密钥，Retongue 会提示并自动切到云端。仅缺少语言包时不会自动切换。密钥保存在本机钥匙串，Retongue 不保存原文、读音或译文。
+**哪些内容会发到云端？** 打字时，云端翻译会把当前选好的文字和读音发给所选服务商。对选区执行云端润色或翻译时，会发送选中的文字。若系统版本或翻译方向不支持 Apple 翻译，且已保存云端密钥，Retongue 会提示并自动切到云端。仅缺少语言包时不会自动切换。密钥保存在本机钥匙串，Retongue 不保存原文、读音或译文。
 
 ## 第一次使用
 
-1. 打开 [DMG 安装包](https://github.com/TinyPandaGame/Retongue/releases/download/v0.0.2/Retongue-0.0.2-macOS-universal.dmg)，双击「安装 Retongue.pkg」。使用说明和卸载工具也在里面。
+1. 打开 [DMG 安装包](https://github.com/TinyPandaGame/Retongue/releases/download/v0.0.3/Retongue-0.0.3-macOS-universal.dmg)，双击「安装 Retongue.pkg」。使用说明和卸载工具也在里面。
 2. 在菜单栏的输入法菜单中选择 **Retongue**。如果找不到，打开「系统设置 → 键盘 → 文字输入 → 编辑」，点 ＋ 添加。
 3. 在引导中选择「简体中文 → 英文」并配置翻译服务。打开备忘录，试着用拼音打「我晚点到」，选完字稍停一下，就能看到开头演示的效果。
 
@@ -86,7 +99,7 @@
 
 <p align="center">
   <a href="docs/guide.md#试打与快捷键">快捷键</a>
-  &nbsp; · &nbsp; <a href="https://github.com/TinyPandaGame/Retongue/releases/download/v0.0.2/Retongue-0.0.2-Guide.pdf">下载使用说明 PDF</a>
+  &nbsp; · &nbsp; <a href="https://github.com/TinyPandaGame/Retongue/releases/download/v0.0.3/Retongue-0.0.3-Guide.pdf">下载使用说明 PDF</a>
   &nbsp; · &nbsp; <a href="docs/guide.md#卸载系统版">卸载</a>
   &nbsp; · &nbsp; <a href="https://github.com/TinyPandaGame/Retongue/issues">反馈问题</a>
   <br>

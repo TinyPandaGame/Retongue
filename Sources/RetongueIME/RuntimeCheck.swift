@@ -75,6 +75,10 @@ enum RuntimeCheck {
                 }
             }
         }
+        for scene in TranslationScene.allCases {
+            service.selectScene(scene, save: false)
+            guard session.setLanguages(LanguagePair()) else { throw Failure.badService }
+        }
         // Exercise the Swift-to-Rust configuration bridge in the shipped binary.
         // Use a temporary in-memory value only. Never start a network request.
         for format in APIFormat.allCases {
@@ -104,7 +108,7 @@ enum RuntimeCheck {
         #else
         let cpu = "x86_64"
         #endif
-        print("Retongue \(cpu) OK: Swift, Rust, Rime, mixed input, 4 onboarding samples, 16 directions, 4 API formats × 2 reasoning settings, \(modelCount) model choices, local and cloud routes")
+        print("Retongue \(cpu) OK: Swift, Rust, Rime, mixed input, 4 onboarding samples, 16 directions, \(TranslationScene.allCases.count) scenes, 4 API formats × 2 reasoning settings, \(modelCount) model choices, local and cloud routes")
     }
 
     private enum Failure: Error { case missingRuntime, badCandidate, badLanguage, badService }

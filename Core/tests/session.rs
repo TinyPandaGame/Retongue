@@ -4,6 +4,27 @@ use std::sync::mpsc::channel;
 use std::time::Duration;
 
 #[test]
+fn explicit_polish_never_turns_same_language_typing_into_a_cloud_request() {
+    let handle = EngineHandle::new(None).unwrap();
+    let session = Session::new(handle.engine_arc());
+    assert!(session.set_languages("en", "en"));
+    let result = || {
+        let (tx, rx) = channel();
+        session.convert(move |r| tx.send((r.status, r.text)).unwrap());
+        rx.recv_timeout(Duration::from_secs(2)).unwrap()
+    };
+    assert!(session.set_polish_source("Short example"));
+    assert_eq!(result().0, 5); // explicit editing requires a configured provider
+    assert!(session.set_source("Typing", ""));
+    assert_eq!(result(), (0, "Typing".into()));
+    assert!(session.set_polish_source("Another example"));
+    session.reset();
+    assert_eq!(session.convert(|_| panic!("no selection")), 0);
+    assert!(!session.set_polish_source("line\nbreak"));
+    assert!(!session.set_polish_source(&"x".repeat(281)));
+}
+
+#[test]
 fn requests_are_cancelled_and_do_not_train_or_leak() {
     let dir = std::env::temp_dir().join(format!("retongue-test-{}", std::process::id()));
     let path = dir.join("config.json");
@@ -98,6 +119,11 @@ fn ffi_rejects_bad_input_and_never_returns_key() {
             ds_session_set_source(s, c"你好".as_ptr(), c"nihao".as_ptr()),
             0
         );
+        for name in [c"daily", c"game", c"formal", c"banter"] {
+            assert_eq!(ds_session_set_scene(s, name.as_ptr()), 0);
+        }
+        assert_eq!(ds_session_set_scene(s, c"custom".as_ptr()), 5);
+        assert_eq!(ds_session_set_scene(s, std::ptr::null()), 5);
         assert_eq!(ds_session_set_source(s, std::ptr::null(), c"".as_ptr()), 5);
         let key = CString::new("a-test-key").unwrap();
         assert_eq!(ds_engine_set_api_key(h, key.as_ptr()), 0);
