@@ -49,6 +49,7 @@ final class RetongueInputController: IMKInputController {
         menu.addItem(.separator())
         item("Retongue 设置…", action: #selector(openSettings(_:)))
         item("使用引导…", action: #selector(openGuide(_:)))
+        item("检查更新…", action: #selector(checkForUpdates(_:)))
         return menu
     }
 
@@ -96,6 +97,11 @@ final class RetongueInputController: IMKInputController {
             end(input.finish(original: true), in: activeClient)
             NSSound.beep()
         }
+    }
+
+    @objc private func checkForUpdates(_ sender: Any?) {
+        commitComposition(activeClient)
+        UpdateWindow.shared.show()
     }
 
     @objc private func openGuide(_ sender: Any?) {

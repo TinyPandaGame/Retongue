@@ -7,8 +7,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/TinyPandaGame/Retongue/releases/download/v0.0.1/Retongue-0.0.1-macOS-universal.dmg"><strong>下载 DMG</strong></a>
-  &nbsp; · &nbsp; <a href="https://github.com/TinyPandaGame/Retongue/releases/tag/v0.0.1">0.0.1 预发布</a>
+  <a href="https://github.com/TinyPandaGame/Retongue/releases/download/v0.0.2/Retongue-0.0.2-macOS-universal.dmg"><strong>下载 DMG</strong></a>
+  &nbsp; · &nbsp; <a href="https://github.com/TinyPandaGame/Retongue/releases/tag/v0.0.2">0.0.2 预发布</a>
   &nbsp; · &nbsp; <a href="docs/guide.md">使用指南</a>
 </p>
 
@@ -76,13 +76,17 @@
 
 ## 第一次使用
 
-1. 打开 [DMG 安装包](https://github.com/TinyPandaGame/Retongue/releases/download/v0.0.1/Retongue-0.0.1-macOS-universal.dmg)，双击「安装 Retongue.pkg」。使用说明和卸载工具也在里面。
+1. 打开 [DMG 安装包](https://github.com/TinyPandaGame/Retongue/releases/download/v0.0.2/Retongue-0.0.2-macOS-universal.dmg)，双击「安装 Retongue.pkg」。使用说明和卸载工具也在里面。
 2. 在菜单栏的输入法菜单中选择 **Retongue**。如果找不到，打开「系统设置 → 键盘 → 文字输入 → 编辑」，点 ＋ 添加。
 3. 在引导中选择「简体中文 → 英文」并配置翻译服务。打开备忘录，试着用拼音打「我晚点到」，选完字稍停一下，就能看到开头演示的效果。
 
+**管理密钥**　点眼睛就能直接修改 API key。显示和隐藏时都支持 ⌘A 全选、⌘C 复制、⌘V 粘贴，也可以右键操作。复制时，选中的密钥会以明文进入本机剪贴板。
+
+**检查更新**　从 0.0.2 起，在输入法菜单或设置底部点「检查更新…」就能查看新版本。使用 0.0.1 的用户请先[手动升级](docs/guide.md#检查更新)。
+
 <p align="center">
   <a href="docs/guide.md#试打与快捷键">快捷键</a>
-  &nbsp; · &nbsp; <a href="https://github.com/TinyPandaGame/Retongue/releases/download/v0.0.1/Retongue-0.0.1-Guide.pdf">下载使用说明 PDF</a>
+  &nbsp; · &nbsp; <a href="https://github.com/TinyPandaGame/Retongue/releases/download/v0.0.2/Retongue-0.0.2-Guide.pdf">下载使用说明 PDF</a>
   &nbsp; · &nbsp; <a href="docs/guide.md#卸载系统版">卸载</a>
   &nbsp; · &nbsp; <a href="https://github.com/TinyPandaGame/Retongue/issues">反馈问题</a>
   <br>

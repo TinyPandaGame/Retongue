@@ -23,7 +23,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
             } else {
                 content = NSHostingController(rootView: SettingsForm(service: .shared, saved: ServiceSettings.saved()))
             }
-            let panel = NSWindow(contentViewController: content)
+            let panel = SettingsPanel(contentViewController: content)
             panel.styleMask = [.titled, .closable, .miniaturizable]
             panel.title = guide ? "Retongue 使用引导" : "Retongue 设置"
             panel.isReleasedWhenClosed = false
@@ -151,6 +151,10 @@ struct SettingsForm: View {
             HStack {
                 if let goBack { Button("上一步", action: goBack) }
                 Button("第三方许可证") { draft.revealed = false; notices = true }
+                if onSaved == nil {
+                    Button("检查更新…") { draft.revealed = false; UpdateWindow.shared.show() }
+                        .help("手动检查 GitHub 上的正式版和预发布版，不会自动安装")
+                }
                 Spacer()
                 Button { apply(test: false) } label: {
                     Text(onSaved == nil ? "保存设置" : "保存并试用").fontWeight(.semibold)
@@ -381,25 +385,18 @@ struct SettingsForm: View {
         GridRow {
             Text("API key")
             HStack(spacing: 8) {
-                if draft.revealed {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        Text(verbatim: draft.key).font(.body.monospaced()).textSelection(.enabled)
-                            .lineLimit(1).fixedSize().padding(.horizontal, 8)
-                    }
-                    .frame(height: 30)
-                    .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
-                } else {
-                    SecureField(fetching ? "正在读取钥匙串…" : keyPrompt,
-                                text: Binding(get: { draft.key }, set: { draft.key = $0; reset() }))
-                        .id(draft.config.credentialID)
-                }
+                APIKeyField(text: Binding(get: { draft.key }, set: { draft.key = $0; reset() }),
+                            revealed: draft.revealed, prompt: fetching ? "正在读取钥匙串…" : keyPrompt)
+                    .frame(maxWidth: .infinity).frame(height: 30)
+                    .id(draft.config.credentialID)
+                    .help("⌘A 全选，⌘C 复制，⌘V 粘贴，也可右键操作。复制的是选中的明文。")
                 Button { draft.revealed.toggle() } label: {
                     Image(systemName: draft.revealed ? "eye.slash" : "eye")
                         .frame(width: 23, height: 20)
                 }
-                .disabled(draft.key.isEmpty || fetching)
+                .disabled(fetching)
                 .accessibilityLabel(draft.revealed ? "隐藏 API key" : "显示 API key")
-                .help(draft.revealed ? "隐藏并继续编辑" : "查看 API key")
+                .help(draft.revealed ? "隐藏 API key" : "显示并编辑 API key")
             }
         }
     }

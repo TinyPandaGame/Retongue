@@ -34,9 +34,16 @@ swift run retongue-rime-checks "$shared_dir" "$(mktemp -d .build/rime-check.XXXX
 
 最后一项用于核对已装到个人目录的输入法，未安装时可跳过。默认测试用本机回环地址模拟断连和超时。macOS 26 及以上还可单独运行 `swift run retongue-translation-checks` 验证中英双向翻译。缺少中英语言包时该命令会返回退出码 2，不会自动下载。可选的 `RETONGUE_TEST_AUTH_FAILURE=1 swift test --filter testInvalidKey` 会用无效测试值向 DeepSeek 发送固定样本，检查认证失败时仍能上屏原文。
 
+默认的更新检查测试使用模拟发布列表，覆盖版本比较、预发布版、无效安装包和访问受限。要验证客户端与 GitHub 实际返回的版本一致，可在联网时运行下面的命令。密钥编辑测试使用虚拟密钥和独立剪贴板。
+
+```sh
+curl -fsS 'https://api.github.com/repos/TinyPandaGame/Retongue/releases?per_page=100' -o .build/releases.json
+RETONGUE_RELEASE_FIXTURE="$PWD/.build/releases.json" swift test --filter UpdateCheckTests
+```
+
 ## 打包
 
-当前预发布版本为 0.0.1。重复打包前，将要保留的同版本产物另存归档，避免覆盖已有的签名包和校验文件。
+当前预发布版本为 0.0.2。重复打包前，将要保留的同版本产物另存归档，避免覆盖已有的签名包和校验文件。
 
 运行 `./scripts/build-installer.sh release` 生成通用安装包和 SHA-256 校验文件，输出目录为 `.build/dist`。脚本会从最终安装包解出应用，逐个验证两个架构的最低系统版本和依赖路径，并检查签名完整性、构建路径和疑似密钥。
 

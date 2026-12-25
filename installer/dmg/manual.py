@@ -53,9 +53,9 @@ class Guide:
         self.c.drawString(x, HEIGHT - y, value)
         return x + width
 
-    def lines(self, x, y, *rows, limit=RIGHT, color=BODY):
+    def lines(self, x, y, *rows, limit=RIGHT, color=BODY, size=14, leading=23):
         for i, row in enumerate(rows):
-            self.text(x, y + i * 23, row, color=color, limit=limit)
+            self.text(x, y + i * leading, row, size, color=color, limit=limit)
 
     def box(self, x, y, w, h, radius, color):
         self.c.setFillColor(HexColor(color))
@@ -98,18 +98,17 @@ class Guide:
         self.page(1, "安装与首次设置",
                   "支持运行 macOS 13 或更高版本的 Apple 芯片和 Intel Mac。安装包已签名并通过 Apple 公证。")
         steps = [
-            (210, "安装输入法", (
-                "如需升级，请先将正在输入的文字上屏。",
+            (204, "安装输入法", (
                 "双击「安装 Retongue.pkg」，用管理员账户授权。",
                 "安装时会在本机生成拼音和粤拼词表，请稍候。",
                 "其他账户首次启用时会生成各自的词表。",
             )),
-            (360, "在菜单栏选中 Retongue", (
+            (321, "在菜单栏选中 Retongue", (
                 "点屏幕右上角的输入法菜单，选择 Retongue。",
                 "若未显示，到「系统设置 → 键盘 → 文字输入」",
                 "点「编辑」，点 ＋ 添加。必要时注销后重新登录。",
             )),
-            (498, "跟随使用引导试打", (
+            (438, "跟随使用引导试打", (
                 "点「选择语言」，中间的双箭头可交换输入和输出。",
                 "点「保存并试用」，再点「运行示例」查看效果。",
                 "最后点「完成」，就能在备忘录里试打了。",
@@ -117,31 +116,36 @@ class Guide:
         ]
         for i, (y, title, rows) in enumerate(steps, start=1):
             if i > 1:
-                self.line((LEFT, y - 36), (418, y - 36))
+                self.line((LEFT, y - 27), (418, y - 27))
             self.text(LEFT, y, f"0{i}", 18, "Latin", AMBER)
             self.text(84, y, title, 19, "Heading", INK, limit=422)
-            self.lines(84, y + 32, *rows, limit=422)
+            self.lines(84, y + 28, *rows, limit=422, leading=22)
 
-        self.box(452, 193, 344, 397, 17, BROWN)
-        self.text(482, 233, "输入与输出", 19, "Heading", PAPER)
-        self.text(650, 232, "简", 18, "Heading", HONEY, center=True)
-        self.arrow(681, 220, 40, HONEY)
-        self.arrow(721, 230, -40, HONEY)
-        self.text(752, 232, "英", 18, "Heading", HONEY, center=True)
-        self.lines(482, 260, "点「先用本机输入」，输入和输出相同，",
+        self.box(452, 182, 344, 341, 17, BROWN)
+        self.text(482, 213, "输入与输出", 19, "Heading", PAPER)
+        self.text(650, 212, "简", 18, "Heading", HONEY, center=True)
+        self.arrow(681, 200, 40, HONEY)
+        self.arrow(721, 210, -40, HONEY)
+        self.text(752, 212, "英", 18, "Heading", HONEY, center=True)
+        self.lines(482, 237, "点「先用本机输入」，输入和输出相同，",
                    "选字后直接上屏。简繁互转按回车确认。",
-                   "两种用法都只在本机处理，无需 API key。", color=PAPER, limit=774)
-        self.line((482, 323), (766, 323), "#805D48")
-        self.text(482, 349, "选择翻译服务", 16, "Heading", HONEY)
-        self.lines(482, 374, "已有 API key 时直接用已配置的云端服务，",
+                   "两种用法都只在本机处理，无需 API key。", color=PAPER, limit=774, leading=20)
+        self.line((482, 291), (766, 291), "#805D48")
+        self.text(482, 315, "选择翻译服务", 16, "Heading", HONEY)
+        self.lines(482, 338, "已有 API key 时直接用已配置的云端服务，",
                    "不检测语言包。未配置时可填云端密钥，",
                    "或选「Apple 本地翻译」。本地翻译需要",
-                   "macOS 15 及以上，语言包不会自动下载。", color=PAPER, limit=774)
-        self.text(482, 474, "选了本地，何时会自动切到云端？", 16, "Heading", HONEY)
-        self.lines(482, 499, "如果系统或所选方向不支持本地翻译，",
+                   "macOS 15 及以上，语言包不会自动下载。", color=PAPER, limit=774, leading=20)
+        self.text(482, 421, "选了本地，何时会自动切到云端？", 16, "Heading", HONEY)
+        self.lines(482, 444, "如果系统或所选方向不支持本地翻译，",
                    "已有密钥时，Retongue 会自动切到对应的",
                    "云端服务，发送选好的文字和读音。",
-                   "未配密钥时，会提示换方向或填 API key。", color=PAPER, limit=774)
+                   "未配密钥时，会提示换方向或填 API key。", color=PAPER, limit=774, leading=20)
+
+        self.line((LEFT, 542), (RIGHT, 542))
+        self.text(LEFT, 584, "检查更新", 18, "Heading", AMBER)
+        self.lines(158, 572, "在输入法菜单或设置底部点「检查更新…」，可手动查看 GitHub 上的正式版和预发布版。",
+                   "有新版时可点「下载通用版」，Retongue 不会自动安装。升级前请先将正在输入的文字上屏。")
         self.c.showPage()
 
     def key(self, x, y, name):
@@ -208,47 +212,51 @@ class Guide:
     def help(self):
         self.page(3, "服务、隐私与卸载",
                   "从输入法菜单重开「使用引导…」，或打开「Retongue 设置…」调整语言和服务，再点「保存设置」。")
-        self.line((420, 196), (420, 461))
-        self.text(LEFT, 208, "云端服务与自定义接口", 19, "Heading", INK)
-        self.lines(LEFT, 236, "从下拉菜单选服务商和模型，填入该厂商的 API key。",
+        self.line((420, 183), (420, 500))
+        self.text(LEFT, 196, "云端服务与自定义接口", 17, "Heading", INK)
+        self.lines(LEFT, 219, "从下拉菜单选服务商和模型，填入该厂商的 API key。",
                    "选「其他模型…」可填写模型 ID 或接入点 ID。",
                    "用「自定义」时填入 HTTPS 地址，接口格式可选",
                    "OpenAI Chat Completions、OpenAI Responses、",
-                   "Anthropic Messages 或 Gemini generateContent。", limit=405)
-        self.text(LEFT, 363, "隐私与密钥", 19, "Heading", INK)
-        self.lines(LEFT, 391, "密钥按地址和接口格式分别保存在本机钥匙串。",
+                   "Anthropic Messages 或 Gemini generateContent。", limit=405, size=13.5, leading=18)
+        self.text(LEFT, 319, "在首次引导和设置中编辑 API key", 17, "Heading", INK)
+        self.lines(LEFT, 341, "⌘A 全选、⌘C 复制、⌘V 粘贴。也可右键点按，",
+                   "或按住 Control 点按，选择「复制」或「粘贴」。",
+                   "隐藏时仍会复制选中的明文。点眼睛图标可直接修改明文。",
+                   "改好后点「保存并试用」或「保存设置」。", limit=405, size=13.5, leading=18)
+        self.text(LEFT, 423, "隐私与密钥", 17, "Heading", INK)
+        self.lines(LEFT, 445, "密钥按地址和接口格式分别保存在本机钥匙串。",
                    "云端服务会收到选好的文字和读音。点「运行示例」",
                    "只发送固定示例和读音。Retongue 不保存原文、",
-                   "读音和译文，也不读取或发送密码框里的内容。", limit=405)
+                   "读音和译文，也不读取或发送密码框里的内容。", limit=405, size=13.5, leading=18)
         for y, question, answers in [
-            (206, "如何下载 Apple 语言包？", (
+            (196, "如何下载 Apple 语言包？", (
                 "选「Apple 本地翻译」后，缺少语言包时才会显示",
                 "预计下载量和安装占用。点「下载语言包…」，",
                 "再点「确认下载」或「取消」。已安装不重复下载。",
             )),
-            (287, "如何移除语言包？", (
+            (290, "如何移除语言包？", (
                 "在「Retongue 设置…」中点「管理语言包…」，",
                 "或到「系统设置 → 通用 → 语言与地区 → 翻译语言」。",
                 "点目标语言旁的「移除」。语言包由系统共享。",
             )),
-            (368, "要打开「推理」吗？", (
+            (384, "要打开「推理」吗？", (
                 "默认关闭。模型支持时会关闭推理或降低强度。",
                 "开启后，翻译可能变慢，用量也会增加。",
             )),
-            (429, "云端没有出现译文？", (
+            (460, "云端没有出现译文？", (
                 "检查网络、模型和密钥，再点「测试连接」。",
                 "测试只发送「你好」和 nihao，不会切换服务。",
             )),
         ]:
             self.text(444, y, question, 16, "Heading", AMBER)
-            for i, row in enumerate(answers):
-                self.text(444, y + 21 + i * 18, row, 13.5)
-        self.box(LEFT, 488, RIGHT - LEFT, 104, 14, LIGHT)
-        self.text(70, 548, "卸载", 20, "Heading", INK)
-        self.line((139, 512), (139, 568), "#DDC39D")
-        self.lines(164, 522, "先切换到其他输入法，再双击磁盘映像中的「卸载 Retongue」。点「卸载系统版…」，",
+            self.lines(444, y + 21, *answers, size=13.5, leading=18)
+        self.box(LEFT, 518, RIGHT - LEFT, 86, 14, LIGHT)
+        self.text(70, 568, "卸载", 20, "Heading", INK)
+        self.line((139, 533), (139, 589), "#DDC39D")
+        self.lines(164, 544, "先切换到其他输入法，再双击磁盘映像中的「卸载 Retongue」。点「卸载系统版…」，",
                    "按提示用管理员账户授权。这会移除这台 Mac 上所有用户共用的系统版，保留个人设置、",
-                   "词库和钥匙串中的密钥。如果菜单里仍有 Retongue，请注销后重新登录。")
+                   "词库和钥匙串中的密钥。如果菜单里仍有 Retongue，请注销后重新登录。", leading=21)
         self.c.showPage()
 
 

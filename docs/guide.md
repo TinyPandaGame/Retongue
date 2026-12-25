@@ -2,7 +2,7 @@
 
 # Retongue 使用指南
 
-[返回首页](../README.md) · [下载 0.0.1 通用安装包](https://github.com/TinyPandaGame/Retongue/releases/download/v0.0.1/Retongue-0.0.1-macOS-universal.dmg) · [下载使用说明 PDF](https://github.com/TinyPandaGame/Retongue/releases/download/v0.0.1/Retongue-0.0.1-Guide.pdf)
+[返回首页](../README.md) · [下载 0.0.2 通用安装包](https://github.com/TinyPandaGame/Retongue/releases/download/v0.0.2/Retongue-0.0.2-macOS-universal.dmg) · [下载使用说明 PDF](https://github.com/TinyPandaGame/Retongue/releases/download/v0.0.2/Retongue-0.0.2-Guide.pdf)
 
 Retongue 是适用于 Apple 芯片和 Intel Mac 的通用输入法，构建目标为 macOS 13 及以上。在当前输入框里打完整句，确认后再上屏。
 
@@ -20,14 +20,18 @@ Retongue 是适用于 Apple 芯片和 Intel Mac 的通用输入法，构建目�
 
 引导可以跳过，已有配置的用户升级后不会自动弹出。需要再次打开时，在输入法菜单中点「使用引导…」。
 
-## 已经装了 0.0.1，怎么更新？
+## 检查更新
 
-本次更新沿用 0.0.1。用旧版 DMG 安装过的用户，请先把正在输入的文字上屏，切换到其他输入法，再重新下载并运行最新的「安装 Retongue.pkg」。安装后切回 Retongue，选「简体中文 → 英文」，打一个小写 `x`。候选栏末尾出现 `Tab x`，就说明已经用上新版。按 Esc 可以取消试打。
+- **从 0.0.1 升级**　旧版没有检查更新入口。用 DMG 安装过的用户请[下载 0.0.2](https://github.com/TinyPandaGame/Retongue/releases/download/v0.0.2/Retongue-0.0.2-macOS-universal.dmg)，把正在输入的文字上屏，切换到其他输入法，再打开新 DMG，双击「安装 Retongue.pkg」。无需先卸载。重新切回 Retongue 后，可在「检查更新…」里核对当前版本。
+- **从 0.0.2 开始**　在输入法菜单或「Retongue 设置…」底部点「检查更新…」。如果有新版，可以查看更新说明，或点「下载通用版」下载 DMG。遇到网络错误可以重新检查，也可以直接[打开发布页](https://github.com/TinyPandaGame/Retongue/releases)。
+- **个人目录版**　如果之前[从源码安装](development.md)，请更新源码后按原方式安装，避免和 DMG 安装的系统版重复注册。
 
-如果想核对下载的文件，打开 [0.0.1 预发布页](https://github.com/TinyPandaGame/Retongue/releases/tag/v0.0.1)，将 DMG 和同名的 `.sha256` 校验文件放在同一文件夹，在该文件夹中打开终端并运行下面的命令。输出 `OK` 表示文件与发布包一致。
+仅在手动检查时查询 GitHub 的公开发布列表，包含正式版和预发布版。检查不会发送 API key、输入内容或译文，也不会自动下载或安装。
+
+如果想核对下载的文件，打开 [0.0.2 预发布页](https://github.com/TinyPandaGame/Retongue/releases/tag/v0.0.2)，将 DMG 和同名的 `.sha256` 校验文件放在同一文件夹，在该文件夹中打开终端并运行下面的命令。输出 `OK` 表示文件与发布包一致。
 
 ```sh
-shasum -a 256 -c Retongue-0.0.1-macOS-universal.dmg.sha256
+shasum -a 256 -c Retongue-0.0.2-macOS-universal.dmg.sha256
 ```
 
 ## 设置输入和输出语言
@@ -53,7 +57,9 @@ shasum -a 256 -c Retongue-0.0.1-macOS-universal.dmg.sha256
 ### 自定义接口和密钥
 
 - 其他厂商或专属地址请选「自定义」，按文档选择 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages 或 Gemini generateContent。前三种支持 HTTPS 基础地址或对应的完整接口地址。Gemini 请填到版本路径（如 `/v1beta`），然后选择模型。请勿把密钥放在地址中。只支持相应接口的 API key 鉴权。
-- 按服务地址和接口格式分别记住模型、推理偏好与密钥。保存后再次打开，密钥从本机钥匙串回填，默认隐藏。点眼睛可以查看，再点一次可隐藏并编辑。切换服务或窗口失去焦点时重新隐藏。
+- 按服务地址和接口格式分别记住模型、推理偏好与密钥。再次打开设置时，密钥从本机钥匙串回填，默认隐藏。点眼睛即可查看并直接修改任意一段。再点一次隐藏，已做的修改不会丢失。切换服务或窗口失去焦点时会重新隐藏。
+- 首次引导和设置中，明文和隐藏状态都可用 `⌘A` 全选、`⌘C` 复制、`⌘V` 粘贴、`⌘X` 剪切。也可以右键或按住 Control 点击密钥框，在菜单中操作。改完后点「保存设置」或「保存并试用」。
+- **即使显示为圆点，复制或剪切也会把选中的真实密钥放进本机剪贴板。** 请留意粘贴位置。
 - 「推理」默认关闭。能关闭时会关闭，只能调整强度时优先用较低档位。打开后可能增加等待时间和用量，超时上限从 8 秒延长到 45 秒。自定义 Chat Completions 可按服务商文档选推理参数。未知模型的实际行为取决于服务端。
 - 点「测试连接」会向所选地址发送固定的“你好”和 `nihao`。测试不会更改当前使用的服务。
 
