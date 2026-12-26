@@ -38,4 +38,24 @@ final class PanelAnchorTests: XCTestCase {
             carets: [], line: .zero, previous: nil, pointer: .zero, screens: []
         ))
     }
+
+    func testStaleLineAtTopDoesNotDisplaceCurrentCompositionAtBottom() {
+        let previous = CGRect(x: 472, y: 65, width: 0, height: 20)
+        let stale = CGRect(x: 318, y: 550, width: 1, height: 20)
+        XCTAssertEqual(UnifiedPanelLayout.candidateAnchor(
+            carets: [], line: stale, previous: previous, pointer: .zero, screens: screens
+        ), previous)
+        let wrapped = CGRect(x: 120, y: 45, width: 1, height: 20)
+        XCTAssertEqual(UnifiedPanelLayout.candidateAnchor(
+            carets: [], line: wrapped, previous: previous, pointer: .zero, screens: screens
+        ), wrapped)
+    }
+
+    func testDocumentBoundsAreNotACaret() {
+        let bounds = CGRect(x: 160, y: 60, width: 700, height: 560)
+        let line = CGRect(x: 472, y: 65, width: 1, height: 20)
+        XCTAssertEqual(UnifiedPanelLayout.candidateAnchor(
+            carets: [bounds], line: line, previous: nil, pointer: .zero, screens: screens
+        ), line)
+    }
 }

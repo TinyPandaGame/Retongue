@@ -14,6 +14,8 @@ final class RetongueInputController: IMKInputController {
     private lazy var session = service.session()
     private var timer: Task<Void, Never>?
     private var lastValidAnchor: NSRect?
+    private var fallbackPointer: NSPoint?
+    private var layoutRefresh: Task<Void, Never>?
     private let panelController = PreviewPanelController.shared
     private var displayed = ""
     private var active = false
@@ -139,6 +141,7 @@ final class RetongueInputController: IMKInputController {
 
     override func activateServer(_ sender: Any!) {
         cancelSelection()
+        resetAnchor()
         activeClient = sender as? any IMKTextInput
         active = true
         RetongueApplicationDelegate.presentSetupIfNeeded()
@@ -148,7 +151,6 @@ final class RetongueInputController: IMKInputController {
 
     override func deactivateServer(_ sender: Any!) {
         commitComposition(sender)
-        lastValidAnchor = nil
         active = false
         activeClient = nil
     }
@@ -169,6 +171,7 @@ final class RetongueInputController: IMKInputController {
 
     private func stop() {
         cancelSelection()
+        resetAnchor()
         timer?.cancel()
         timer = nil
         session?.reset()
@@ -178,14 +181,12 @@ final class RetongueInputController: IMKInputController {
     private func discard() {
         input?.clear()
         displayed = ""
-        lastValidAnchor = nil
         stop()
     }
 
     private func end(_ text: String?, in client: (any IMKTextInput)?) {
         let wasMarked = !displayed.isEmpty
         displayed = ""
-        lastValidAnchor = nil
         stop()
         if let text {
             client?.insertText(text, replacementRange: Self.notFoundRange)
@@ -231,7 +232,7 @@ final class RetongueInputController: IMKInputController {
         guard canEdit, let client = activeClient else { NSSound.beep(); return }
         let range = client.selectedRange()
         guard canEdit else { return }
-        lastValidAnchor = nil
+        resetAnchor()
         captureCaretAnchor(client: client)
         if action == .translate && service.direction.direct {
             selectionFailure("输入和输出语言相同，请切换方向或选择润色")
@@ -456,21 +457,61 @@ final class RetongueInputController: IMKInputController {
 
     private func render() {
         guard let client = activeClient, let input else { return }
+        layoutRefresh?.cancel()
         let state = input.state
         let marked = state.marked
         if displayed != marked {
+            if displayed.isEmpty {
+                // A web editor can temporarily lose the insertion point when
+                // replacing its selection with the first marked character.
+                resetAnchor()
+                captureCaretAnchor(client: client)
+                guard active, input.state.revision == state.revision else { return }
+            }
             displayed = marked
             client.setMarkedText(marked, selectionRange: NSRange(location: marked.utf16.count, length: 0),
                                  replacementRange: Self.notFoundRange)
         }
         guard input.state.revision == state.revision else { return }
         if marked.isEmpty {
-            lastValidAnchor = nil
+            resetAnchor()
             panelController.hide(owner: self)
             return
         }
-        captureCaretAnchor(client: client)
-        guard let anchor = lastValidAnchor else { panelController.hide(owner: self); return }
+        guard let anchor = captureCaretAnchor(client: client) else {
+            panelController.hide(owner: self)
+            return
+        }
+        guard active, input.state.revision == state.revision else { return }
+        showPanel(input, client: client, anchor: anchor)
+        guard state.phase == .choosing else { return }
+        // Give the host a layout pass after setMarkedText. Only refresh geometry:
+        // don't re-send text, replay a key or start another translation.
+        let revision = state.revision
+        layoutRefresh = Task { [weak self] in
+            var position = anchor
+            var delay = 50
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+                // Scrolling and window moves can happen without another key.
+                // Only the active candidate row needs to follow those changes.
+                delay = 300
+                guard let self, self.active, let input = self.input, input.state.revision == revision,
+                      let client = self.activeClient, self.panelController.isShowing(for: self) else { return }
+                if IsSecureEventInputEnabled() { self.discard(); return }
+                guard let next = self.captureCaretAnchor(client: client),
+                      !Task.isCancelled, self.active, input.state.revision == revision,
+                      self.panelController.isShowing(for: self) else { return }
+                if next != position {
+                    self.showPanel(input, client: client, anchor: next)
+                    position = next
+                }
+            }
+        }
+    }
+
+    private func showPanel(_ input: InlineInput, client: any IMKTextInput, anchor: NSRect) {
+        let state = input.state
         let notice: String?
         switch session?.currentRoute {
         case .cloud(let fallback):
@@ -495,34 +536,34 @@ final class RetongueInputController: IMKInputController {
         }
     }
 
-    private func captureCaretAnchor(client: any IMKTextInput) {
-        let markedRange = client.markedRange()
-        let selectedRange = client.selectedRange()
-        var carets = [NSRect]()
-        var lastIndex: Int?
-        for range in [markedRange, selectedRange] where range.location != NSNotFound {
-            let endLocation = range.location.addingReportingOverflow(range.length)
-            guard !endLocation.overflow, endLocation.partialValue != NSNotFound,
-                  lastIndex != endLocation.partialValue else { continue }
-            lastIndex = endLocation.partialValue
+    private func resetAnchor() {
+        layoutRefresh?.cancel()
+        layoutRefresh = nil
+        lastValidAnchor = nil
+        fallbackPointer = nil
+    }
 
-            var actualRange = NSRange(location: NSNotFound, length: 0)
-            let rect = client.firstRect(
-                forCharacterRange: NSRange(location: endLocation.partialValue, length: 0),
-                actualRange: &actualRange
-            )
-            carets.append(rect)
-        }
-
+    @discardableResult
+    private func captureCaretAnchor(client: any IMKTextInput) -> NSRect? {
         let screens = NSScreen.screens.map(\.frame)
-        var line = NSRect.zero
-        if UnifiedPanelLayout.firstUsableAnchor(candidates: carets, visibleFrames: screens) == nil {
-            let index = markedRange.location == NSNotFound ? 0 : markedRange.location
-            _ = client.attributes(forCharacterIndex: index, lineHeightRectangle: &line)
+        let marked = displayed.isEmpty ? Self.notFoundRange : client.markedRange()
+        lastValidAnchor = CaretGeometry.resolve(
+            marked: marked, selected: client.selectedRange(), previous: lastValidAnchor,
+            screens: screens, firstRect: { range in
+                var actual = Self.notFoundRange
+                let rect = client.firstRect(forCharacterRange: range, actualRange: &actual)
+                return (CaretGeometry.screenRect(rect), actual)
+            }, lineRect: { index in
+                var line = NSRect.zero
+                _ = client.attributes(forCharacterIndex: index, lineHeightRectangle: &line)
+                return line
+            })
+        if let lastValidAnchor { return lastValidAnchor }
+        if fallbackPointer == nil {
+            fallbackPointer = NSEvent.mouseLocation
         }
-        lastValidAnchor = UnifiedPanelLayout.candidateAnchor(
-            carets: carets, line: line, previous: lastValidAnchor,
-            pointer: NSEvent.mouseLocation, screens: screens
+        return UnifiedPanelLayout.candidateAnchor(
+            carets: [], line: .zero, previous: nil, pointer: fallbackPointer, screens: screens
         )
     }
 

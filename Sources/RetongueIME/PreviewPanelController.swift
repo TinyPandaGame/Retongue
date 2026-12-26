@@ -105,6 +105,10 @@ final class PreviewPanelController {
     private let surface = PreviewPanelView()
     private var activeOwner: ObjectIdentifier?
 
+    func isShowing(for owner: AnyObject) -> Bool {
+        activeOwner == ObjectIdentifier(owner) && surface.row != nil
+    }
+
     private init() {
         panel.contentView = surface
         panel.isOpaque = false

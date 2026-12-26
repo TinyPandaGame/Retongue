@@ -21,7 +21,7 @@
     <key>CFBundleShortVersionString</key>
     <string>0.0.3</string>
     <key>CFBundleVersion</key>
-    <string>17</string>
+    <string>18</string>
     <key>InputMethodConnectionName</key>
     <string>com.tinypanda.inputmethod.Retongue_Connection</string>
     <key>InputMethodServerControllerClass</key>

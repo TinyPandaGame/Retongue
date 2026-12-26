@@ -68,15 +68,26 @@ public enum UnifiedPanelLayout {
     /// A client can return the document origin for line metrics, or no geometry
     /// at all. Keep the fallback stable for this composition until the caret arrives.
     public static func candidateAnchor(
-        carets: [CGRect], line: CGRect, previous: CGRect?, pointer: CGPoint, screens: [CGRect]
+        carets: [CGRect], line: CGRect, previous: CGRect?, pointer: CGPoint?, screens: [CGRect]
     ) -> CGRect? {
         guard let primary = screens.first else { return nil }
-        var candidates = carets
-        candidates.append(line)
-        if let previous { candidates.append(previous) }
-        candidates.append(CGRect(origin: pointer, size: CGSize(width: 1, height: 18)))
-        return firstUsableAnchor(candidates: candidates, visibleFrames: screens)
+        if let caret = firstUsableAnchor(candidates: carets, visibleFrames: screens) { return caret }
+        // A fallback line can point at the top of the document for a frame.
+        // Allow wrapping, but don't jump across the window on that evidence alone.
+        let last = previous.flatMap { firstUsableAnchor(candidates: [$0], visibleFrames: screens) }
+        if let current = firstUsableAnchor(candidates: [line], visibleFrames: screens) {
+            if let last, !nearbyLine(last, current) { return last }
+            return current
+        }
+        if let last { return last }
+        guard let pointer else { return nil }
+        let fallback = CGRect(origin: pointer, size: CGSize(width: 1, height: 18))
+        return firstUsableAnchor(candidates: [fallback], visibleFrames: screens)
             ?? CGRect(x: primary.midX, y: primary.midY, width: 1, height: 18)
+    }
+
+    public static func nearbyLine(_ a: CGRect, _ b: CGRect) -> Bool {
+        abs(a.midY - b.midY) <= 2 * max(a.height, b.height)
     }
 
     public static func firstUsableAnchor(
@@ -89,13 +100,14 @@ public enum UnifiedPanelLayout {
                 rect.origin.y.isFinite,
                 rect.size.width.isFinite,
                 rect.size.height.isFinite,
-                rect.size.height > 1
+                rect.size.height > 1,
+                abs(rect.size.width) <= max(64, 2 * rect.height)
             else {
                 return false
             }
 
             return visibleFrames.contains { frame in
-                frame.insetBy(dx: 1, dy: 1).contains(rect.origin)
+                rect.height < frame.height / 2 && frame.insetBy(dx: 1, dy: 1).contains(rect.origin)
             }
         }
     }
