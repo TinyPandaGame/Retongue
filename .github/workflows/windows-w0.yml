@@ -49,6 +49,7 @@ jobs:
               if ($LASTEXITCODE) { exit $LASTEXITCODE }
             }
           } finally { if (!$server.HasExited) { $server.Kill() } }
+          .\Windows\tests\Install.ps1
   linux:
     runs-on: ubuntu-latest
     steps:
