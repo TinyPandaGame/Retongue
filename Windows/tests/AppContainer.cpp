@@ -151,9 +151,11 @@ struct TempClient {
         if (!created) return;
         for (int i = 0; i < 10; ++i) {
             if (DeleteFileW(clientPath.value)) return;
-            cleanupError = GetLastError();
+            if (i == 9) {
+                cleanupError = GetLastError();
+                return;
+            }
             Sleep(50);
-            if (i < 9) cleanupError = 0;
         }
     }
 };
@@ -176,6 +178,7 @@ DWORD perform(PSID package, const wchar_t* id) {
     TempClient child;
     if (!CopyFileW(original, clientPath.value, 1)) return GetLastError();
     child.created = true;
+    if (!SetFileAttributesW(clientPath.value, FILE_ATTRIBUTE_NORMAL)) return GetLastError();
     if (!SetFileSecurityW(clientPath.value, DACL_SECURITY_INFORMATION, fileAcl.p)) return GetLastError();
     aclText.len = 0;
     aclText.add(L"D:P(A;;GA;;;").add(owner).add(L")(A;;0x00100003;;;").add(app).add(L")S:(ML;;NW;;;LW)");
@@ -243,7 +246,7 @@ DWORD execute(int argc, LPWSTR* argv) {
             .add(L"\n沙盒进程    ").add(status(sandbox));
         if (rc) display.add(L"\n出错步骤    ").add(stage).add(L"\n错误代码    ").number(code);
         if (cleanupError) display.add(L"\n临时资源清理失败    ").number(cleanupError);
-        display.add(L"\n\n请把本窗口的结果发回。\n本次仅检测通信，未安装输入法。");
+        display.add(L"\n\n按 Ctrl+C 可复制本窗口结果。\n本次仅检测通信，未安装输入法。");
         MessageBoxW(nullptr, display.value, L"Retongue 0.0.4  ·  W0 通信检测", rc || cleanupError ? MB_ICONWARNING : MB_ICONINFORMATION);
     }
 #ifndef PROBE_PORTABLE

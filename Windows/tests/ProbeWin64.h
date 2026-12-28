@@ -50,6 +50,8 @@ IMPORT DWORD GetModuleFileNameW(HANDLE,LPWSTR,DWORD);
 IMPORT DWORD GetTempPathW(DWORD,LPWSTR);
 IMPORT BOOL CopyFileW(const wchar_t*,const wchar_t*,BOOL);
 IMPORT BOOL DeleteFileW(const wchar_t*);
+constexpr DWORD FILE_ATTRIBUTE_NORMAL = 0x80;
+IMPORT BOOL SetFileAttributesW(const wchar_t*,DWORD);
 IMPORT BOOL SetFileSecurityW(const wchar_t*,DWORD,void*);
 IMPORT BOOL GetTokenInformation(HANDLE,DWORD,void*,DWORD,DWORD*);
 IMPORT BOOL ConvertSidToStringSidW(PSID,LPWSTR*);
