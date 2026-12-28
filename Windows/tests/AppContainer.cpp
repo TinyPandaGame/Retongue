@@ -29,10 +29,10 @@ struct Profile {
         }
     }
 };
-int client(const wchar_t* name) {
+int client(const wchar_t* name, bool sandbox) {
     DWORD ac = 0, n = 0;
     if (!GetTokenInformation(GetCurrentProcessToken(), TokenIsAppContainer, &ac,
-                             sizeof(ac), &n) || !ac) return 20;
+                             sizeof(ac), &n) || (ac != 0) != sandbox) return 20;
     Handle pipe{CreateFileW(name, FILE_READ_DATA | FILE_WRITE_DATA | SYNCHRONIZE,
         0, nullptr, OPEN_EXISTING, SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr)};
     if (pipe.h == INVALID_HANDLE_VALUE) return 1000 + static_cast<int>(GetLastError());
@@ -67,15 +67,21 @@ int run(const wchar_t* executable) {
     if (rc != ERROR_SUCCESS) return error("grant-execute",rc);
     std::wstring name = L"\\\\.\\pipe\\LOCAL\\Retongue.W0." + suffix;
     // The normal user's SID and the restricted package SID must both pass the access check.
-    BYTE buffer[512]{};
+    alignas(TOKEN_USER) BYTE buffer[512]{};
     DWORD size{};
     if (!GetTokenInformation(GetCurrentProcessToken(),TokenUser,buffer,sizeof(buffer),&size))
         return error("user");
     LPWSTR sid{};
     if (!ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(buffer)->User.Sid,&sid))
         return error("sid");
+    LPWSTR package{};
+    if (!ConvertSidToStringSidW(profile.sid, &package)) {
+        LocalFree(sid);
+        return error("package-sid");
+    }
     std::wstring sddl = std::wstring(L"D:P(A;;GA;;;") + sid +
-        L")(A;;0x00100003;;;AC)S:(ML;;NW;;;LW)";
+        L")(A;;0x00100003;;;" + package + L")S:(ML;;NW;;;LW)";
+    LocalFree(package);
     LocalFree(sid);
     if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(),SDDL_REVISION_1,
                                                              &descriptor,nullptr))
@@ -86,6 +92,26 @@ int run(const wchar_t* executable) {
     DWORD last=GetLastError();
     LocalFree(descriptor);
     if (server.h == INVALID_HANDLE_VALUE) return error("create-pipe",last);
+    // Positive control. Use the same path, API and access flags before starting
+    // the isolated process. The control owns its own server instance.
+    if (int rcControl = client(name.c_str(), false)) return error("desktop-client", static_cast<DWORD>(rcControl));
+    DWORD count{};
+    BYTE control{};
+    if (!ReadFile(server.h,&control,1,&count,nullptr) || count!=1 || control!=1)
+        return error("desktop-read");
+    if (!DisconnectNamedPipe(server.h)) return error("disconnect");
+    CloseHandle(server.h);
+    server.h = INVALID_HANDLE_VALUE;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(),SDDL_REVISION_1,
+                                                             &descriptor,nullptr))
+        return error("new-descriptor");
+    security.lpSecurityDescriptor = descriptor;
+    server.h=CreateNamedPipeW(name.c_str(),PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
+        PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_REJECT_REMOTE_CLIENTS,1,128,128,0,&security);
+    last=GetLastError();
+    LocalFree(descriptor);
+    if (server.h == INVALID_HANDLE_VALUE) return error("recreate-pipe",last);
+    std::puts("PASS desktop local pipe, same name and access");
     SECURITY_CAPABILITIES capabilities{};
     capabilities.AppContainerSid = profile.sid;
     SIZE_T bytes{};
@@ -125,7 +151,7 @@ int run(const wchar_t* executable) {
 }
 }
 int wmain(int argc,wchar_t** argv) try {
-    if (argc==2) return client(argv[1]);
+    if (argc==2) return client(argv[1], true);
     wchar_t path[MAX_PATH]{};
     DWORD n=GetModuleFileNameW(nullptr,path,MAX_PATH);
     if (!n || n>=MAX_PATH) return error("probe-path");
