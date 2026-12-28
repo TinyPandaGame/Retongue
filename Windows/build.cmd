@@ -28,6 +28,8 @@ if "%1"=="x64" (
 if "%1"=="x64" (
   rc /nologo /fo Setup.res ..\..\Setup.rc || exit /b 1
   %cpp% ..\..\Setup.cpp Setup.res %libs% taskschd.lib ntdll.lib /Fe:Retongue-0.0.4-win-test-W0-x64.exe /link /subsystem:windows || exit /b 1
+  %cpp% /DW0_COUNTER ..\..\Server.cpp w0_s.obj %libs% /Fe:Instrumented.exe /link /subsystem:windows || exit /b 1
+  rc /nologo /d W0_COUNTER /fo Setup.res ..\..\Setup.rc || exit /b 1
   %cpp% /DW0_TEST_SERVER ..\..\Setup.cpp Setup.res %libs% taskschd.lib ntdll.lib /Fe:TestSetup.exe /link /subsystem:windows || exit /b 1
 )
 popd

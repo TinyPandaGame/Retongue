@@ -24,7 +24,7 @@ struct Box {
     ~Box(){ doc->Pop(TF_POPF_ALL); }
 };
 int main(int argc,char**) {
-    setbuf(stdout,nullptr);
+    setvbuf(stdout,nullptr,_IONBF,0);
     HR(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED));
     ComPtr<ITfThreadMgr> mgr;
     HR(CoCreateInstance(CLSID_TF_ThreadMgr,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&mgr)));
@@ -48,10 +48,15 @@ int main(int argc,char**) {
         CHECK(actual==expect);
     };
     HR(mgr->SetFocus(pw.doc.Get()));
+    auto signal=CreateEventW(nullptr,TRUE,FALSE,L"Local\\Retongue.W0.CI.Request");
+    CHECK(signal && ResetEvent(signal));
     press(pw,'A',FALSE);
-    CHECK(pw.store->text.empty());
+    CHECK(pw.store->text.empty() && WaitForSingleObject(signal,100)==WAIT_TIMEOUT);
     HR(mgr->SetFocus(a.doc.Get()));
     press(a,'N');
+    CHECK(WaitForSingleObject(signal,100)==WAIT_OBJECT_0);
+    CloseHandle(signal);
+    puts("W0PASS password zero RPC, positive control received");
     if (argc>1) {
         puts("W0READY");
         CHECK(getchar()!=EOF);

@@ -28,6 +28,11 @@ bool authorized(HANDLE binding) {
 }
 extern "C" ULONG W0Exchange(handle_t binding, ULONG version, LONGLONG a, LONGLONG b,
                              ULONG serial, ULONG key, ULONG count, W0Reply* reply) try {
+#ifdef W0_COUNTER
+    // Only the CI executable has this anonymous-data counter.
+    static HANDLE event=CreateEventW(nullptr,TRUE,FALSE,L"Local\\Retongue.W0.CI.Request");
+    if (event) SetEvent(event);
+#endif
     *reply={};
     RPC_CALL_ATTRIBUTES_V2_W attrs{};
     attrs.Version=2;
