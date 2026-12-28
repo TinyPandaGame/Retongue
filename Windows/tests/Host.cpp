@@ -141,11 +141,21 @@ int main(int argc,char** argv) {
         a.store->provideScope=false;
         pw.store->provideScope=false;
         pw.focus(mgr.Get());
+        auto signal=CreateEventW(nullptr,TRUE,FALSE,L"Local\\Retongue.W0.CI.Request");
+        CHECK(signal && ResetEvent(signal));
         press(pw,'A',FALSE);
+        SendMessageW(b.store->hwnd,EM_SETPASSWORDCHAR,'*',0);
+        b.store->provideScope=false;
+        b.focus(mgr.Get());
+        CHECK(SendMessageW(b.store->hwnd,EM_GETPASSWORDCHAR,0,0));
+        press(b,'A',FALSE);
+        CHECK(WaitForSingleObject(signal,100)==WAIT_TIMEOUT);
         a.focus(mgr.Get());
         press(a,'N');
         press(a,VK_RETURN);
         CHECK(a.store->text==L"n");
+        CHECK(WaitForSingleObject(signal,100)==WAIT_OBJECT_0);
+        CloseHandle(signal);
         puts("W0PASS native EDIT without input scope");
     } else {
         pw.focus(mgr.Get());
