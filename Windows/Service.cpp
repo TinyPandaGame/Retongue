@@ -1,3 +1,4 @@
+#include <initializer_list>
 // COM factory adapted from ds-input windows/dllmain.cpp. See LICENSE.ds-input.txt.
 #include "Client.h"
 #include "Identifiers.h"
@@ -85,7 +86,7 @@ bool safe(ITfContext* ctx,TfEditCookie ec) {
             UINT count{};
             allow=SUCCEEDED(scope->GetInputScopes(&modes,&count)) && (!count || modes);
             for (UINT i=0;allow && i<count;i++)
-                if (modes[i]==IS_PASSWORD || modes[i]==IS_PIN || modes[i]==IS_NUMERIC_PASSWORD
+                if (modes[i]==IS_PASSWORD|| modes[i]==IS_NUMERIC_PASSWORD
                     || modes[i]==IS_NUMERIC_PIN || modes[i]==IS_PRIVATE) allow=false;
             CoTaskMemFree(modes);
         }
