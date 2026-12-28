@@ -49,6 +49,7 @@ int main(int argc,char**) {
     HR(profiles.As(&languages));
     LANGID lang{};
     HR(languages->GetCurrentLanguage(&lang));
+    const auto previous=lang;
     if (lang!=language) {
         LoadKeyboardLayoutW(L"00000804",KLF_ACTIVATE);
         HRESULT changed=languages->ChangeCurrentLanguage(language);
@@ -62,31 +63,18 @@ int main(int argc,char**) {
     CLSID active{};
     auto fg=keys->GetForeground(&active);
     printf("W0 activation %08lx foreground %08lx selected %d\n",hr,fg,active==serviceId);
-    ComPtr<ITfTextInputProcessor> service;
-    ComPtr<ITfKeyEventSink> direct;
-    BOOL canRoute=FALSE;
-    HR(keys->TestKeyDown('A',1,&canRoute));
-    if (active!=serviceId || !canRoute) {
-        ComPtr<ITfClientId> ids;
-        HR(mgr.As(&ids));
-        TfClientId tip{};
-        HR(ids->GetClientId(serviceId,&tip));
-        HR(CoCreateInstance(serviceId,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&service)));
-        HR(service.As(&direct));
-        if (active==serviceId) HR(keys->UnadviseKeyEventSink(tip));
-        HR(service->Activate(mgr.Get(),tip));
-        puts("W0 direct TSF callbacks; desktop selection not tested");
-    }
+    HR(hr);
+    CHECK(active==serviceId);
     auto press=[&](Box& box,UINT vk,BOOL expect=TRUE) {
         BOOL test{},again{},actual{};
         ComPtr<ITfDocumentMgr> focused;
         HR(mgr->GetFocus(&focused));
         CHECK(focused.Get()==box.doc.Get());
-        HR(direct ? direct->OnTestKeyDown(box.ctx.Get(),vk,1,&test) : keys->TestKeyDown(vk,1,&test));
-        HR(direct ? direct->OnTestKeyDown(box.ctx.Get(),vk,1,&again) : keys->TestKeyDown(vk,1,&again));
+        HR(keys->TestKeyDown(vk,1,&test));
+        HR(keys->TestKeyDown(vk,1,&again));
         if (test!=again || test!=expect) printf("W0FAIL decision %d %d %d\n",expect,test,again);
         CHECK(test==again && test==expect);
-        HR(direct ? direct->OnKeyDown(box.ctx.Get(),vk,1,&actual) : keys->KeyDown(vk,1,&actual));
+        HR(keys->KeyDown(vk,1,&actual));
         CHECK(actual==expect);
     };
     pw.focus(mgr.Get());
@@ -103,7 +91,7 @@ int main(int argc,char**) {
         puts("W0READY");
         CHECK(getchar()!=EOF);
         BOOL taken=TRUE;
-        HR(direct ? direct->OnKeyDown(a.ctx.Get(),'B',1,&taken) : keys->KeyDown('B',1,&taken));
+        HR(keys->KeyDown('B',1,&taken));
         CHECK(!taken && a.store->text==L"n");
         if (!taken) SendMessageW(a.store->hwnd,WM_CHAR,'b',0);
         CHECK(GetWindowTextLengthW(a.store->hwnd)==2);
@@ -140,7 +128,7 @@ int main(int argc,char**) {
         printf("W0PASS TSF %zu-bit 1000/1000 median=%.1f us p95=%.1f us\n",
             sizeof(void*)*8,(latency[499]+latency[500])/2,latency[949]);
     }
-    if (service) HR(service->Deactivate());
-    else HR(profiles->DeactivateProfile(TF_PROFILETYPE_INPUTPROCESSOR,language,serviceId,profileId,nullptr,0));
+    HR(profiles->DeactivateProfile(TF_PROFILETYPE_INPUTPROCESSOR,language,serviceId,profileId,nullptr,0));
+    languages->ChangeCurrentLanguage(previous);
     HR(mgr->Deactivate());
 }

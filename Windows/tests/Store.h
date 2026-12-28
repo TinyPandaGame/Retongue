@@ -1,12 +1,27 @@
 #pragma once
 #include <textstor.h>
+#include <initguid.h>
+#include <inputscope.h>
 #include <wrl/client.h>
 #include <string>
 #include <algorithm>
 using Microsoft::WRL::ComPtr;
 
 // Minimal in-memory host. Windows owns the TSF context, lock and ranges.
-struct Store final : ITextStoreACP, ITfContextOwnerCompositionSink {
+struct Store final : ITextStoreACP, ITfContextOwnerCompositionSink, ITfInputScope {
+    bool sensitive=false, requested=false;
+    STDMETHODIMP GetInputScopes(InputScope** scopes,UINT* n) override {
+        *scopes=static_cast<InputScope*>(CoTaskMemAlloc(sizeof(InputScope)));
+        if (!*scopes) return E_OUTOFMEMORY;
+        **scopes=sensitive ? IS_PASSWORD:IS_DEFAULT;
+        *n=1;
+        return S_OK;
+    }
+    STDMETHODIMP GetPhrase(BSTR**,UINT*) override { return E_NOTIMPL; }
+    STDMETHODIMP GetRegularExpression(BSTR*) override { return E_NOTIMPL; }
+    STDMETHODIMP GetSRGS(BSTR*) override { return E_NOTIMPL; }
+    STDMETHODIMP GetXML(BSTR*) override { return E_NOTIMPL; }
+
     LONG refs=1;
     ComPtr<ITextStoreACPSink> sink;
     TS_SELECTION_ACP sel{0,0,{TS_AE_NONE,FALSE}};
@@ -15,6 +30,7 @@ struct Store final : ITextStoreACP, ITfContextOwnerCompositionSink {
     bool locked=false;
     HWND hwnd{};
     explicit Store(bool secret=false) {
+        sensitive=secret;
         hwnd=CreateWindowW(L"EDIT",L"",WS_POPUP|(secret?ES_PASSWORD:0),0,0,300,50,nullptr,nullptr,GetModuleHandle(nullptr),nullptr);
     }
     ~Store(){ DestroyWindow(hwnd); }
@@ -24,6 +40,7 @@ struct Store final : ITextStoreACP, ITfContextOwnerCompositionSink {
         *p=nullptr;
         if (iid==IID_IUnknown || iid==__uuidof(ITextStoreACP)) *p=static_cast<ITextStoreACP*>(this);
         else if (iid==__uuidof(ITfContextOwnerCompositionSink)) *p=static_cast<ITfContextOwnerCompositionSink*>(this);
+        else if (iid==__uuidof(ITfInputScope)) *p=static_cast<ITfInputScope*>(this);
         else return E_NOINTERFACE;
         AddRef();
         return S_OK;
@@ -80,13 +97,28 @@ struct Store final : ITextStoreACP, ITfContextOwnerCompositionSink {
     STDMETHODIMP QueryInsertEmbedded(const GUID*,const FORMATETC*,BOOL* ok) override { *ok=FALSE; return S_OK; }
     STDMETHODIMP InsertEmbedded(DWORD,LONG,LONG,IDataObject*,TS_TEXTCHANGE*) override { return E_NOTIMPL; }
     STDMETHODIMP InsertEmbeddedAtSelection(DWORD,IDataObject*,LONG*,LONG*,TS_TEXTCHANGE*) override { return E_NOTIMPL; }
-    STDMETHODIMP RequestSupportedAttrs(DWORD,ULONG,const TS_ATTRID*) override { return S_OK; }
-    STDMETHODIMP RequestAttrsAtPosition(LONG,ULONG,const TS_ATTRID*,DWORD) override { return S_OK; }
+    STDMETHODIMP RequestSupportedAttrs(DWORD,ULONG n,const TS_ATTRID* ids) override {
+        requested=!n;
+        for (ULONG i=0;i<n;++i) if (ids[i]==GUID_PROP_INPUTSCOPE) requested=true;
+        return S_OK;
+    }
+    STDMETHODIMP RequestAttrsAtPosition(LONG,ULONG n,const TS_ATTRID* ids,DWORD f) override { return RequestSupportedAttrs(f,n,ids); }
     STDMETHODIMP RequestAttrsTransitioningAtPosition(LONG,ULONG,const TS_ATTRID*,DWORD) override { return S_OK; }
     STDMETHODIMP FindNextAttrTransition(LONG,LONG b,ULONG,const TS_ATTRID*,DWORD,LONG* next,BOOL* found,LONG* offset) override {
         *next=b; *found=FALSE; *offset=0; return S_OK;
     }
-    STDMETHODIMP RetrieveRequestedAttrs(ULONG,TS_ATTRVAL*,ULONG* n) override { *n=0; return S_OK; }
+    STDMETHODIMP RetrieveRequestedAttrs(ULONG cap,TS_ATTRVAL* val,ULONG* n) override {
+        *n=cap && requested ? 1:0;
+        if (*n) {
+            *val={};
+            val->idAttr=GUID_PROP_INPUTSCOPE;
+            val->varValue.vt=VT_UNKNOWN;
+            val->varValue.punkVal=static_cast<ITfInputScope*>(this);
+            AddRef();
+            requested=false;
+        }
+        return S_OK;
+    }
     STDMETHODIMP GetEndACP(LONG* n) override { *n=static_cast<LONG>(text.size()); return S_OK; }
     STDMETHODIMP GetActiveView(TsViewCookie* v) override { *v=1; return S_OK; }
     STDMETHODIMP GetACPFromPoint(TsViewCookie,const POINT*,DWORD,LONG*) override { return E_NOTIMPL; }
