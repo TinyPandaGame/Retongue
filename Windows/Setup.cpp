@@ -101,7 +101,15 @@ bool machine(bool add) {
     }
     for (auto file : files) {
         auto path=dir+file;
-        if (DeleteFileW(path.c_str()) || GetLastError()==ERROR_FILE_NOT_FOUND) continue;
+        bool removed=false;
+        for (int retry=0;retry<20;++retry) {
+            if (DeleteFileW(path.c_str()) || GetLastError()==ERROR_FILE_NOT_FOUND) { removed=true; break; }
+            Sleep(100);
+        }
+        if (removed) continue;
+#ifdef W0_TEST_SERVER
+        wprintf(L"W0FAIL in use %s (%lu)\\n",file,GetLastError());
+#endif
         if (!MoveFileExW(path.c_str(),nullptr,MOVEFILE_DELAY_UNTIL_REBOOT)) ok=false;
         else pending=true;
     }

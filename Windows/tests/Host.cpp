@@ -29,12 +29,15 @@ int main(int argc,char**) {
     ComPtr<ITfThreadMgr> mgr;
     HR(CoCreateInstance(CLSID_TF_ThreadMgr,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&mgr)));
     TfClientId owner{},tip{};
-    HR(mgr->Activate(&owner));
+    ComPtr<ITfThreadMgrEx> extended;
+    HR(mgr.As(&extended));
+    HR(extended->ActivateEx(&owner,TF_TMAE_NOACTIVATETIP));
     ComPtr<ITfClientId> ids;
     HR(mgr.As(&ids));
     HR(ids->GetClientId(serviceId,&tip));
     ComPtr<ITfTextInputProcessor> service;
     HR(CoCreateInstance(serviceId,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&service)));
+    printf("W0 ids %lu %lu\\n",owner,tip);
     HR(service->Activate(mgr.Get(),tip));
     ComPtr<ITfKeyEventSink> keys;
     HR(service.As(&keys));

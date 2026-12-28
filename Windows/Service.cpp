@@ -230,12 +230,14 @@ public:
         if (!m || mgr || (flags&TF_TMAE_SECUREMODE)) return E_INVALIDARG;
         mgr=m;
         tid=id;
-        if (FAILED(mgr.As(&source)) || FAILED(mgr.As(&keys))
-          || FAILED(source->AdviseSink(__uuidof(ITfThreadMgrEventSink),static_cast<ITfThreadMgrEventSink*>(this),&docs))
-          || FAILED(source->AdviseSink(__uuidof(ITfThreadFocusSink),static_cast<ITfThreadFocusSink*>(this),&focus))
-          || FAILED(keys->AdviseKeyEventSink(id,this,TRUE))) {
+        HRESULT hr=mgr.As(&source);
+        if (SUCCEEDED(hr)) hr=mgr.As(&keys);
+        if (SUCCEEDED(hr)) hr=source->AdviseSink(__uuidof(ITfThreadMgrEventSink),static_cast<ITfThreadMgrEventSink*>(this),&docs);
+        if (SUCCEEDED(hr)) hr=source->AdviseSink(__uuidof(ITfThreadFocusSink),static_cast<ITfThreadFocusSink*>(this),&focus);
+        if (SUCCEEDED(hr)) hr=keys->AdviseKeyEventSink(id,this,TRUE);
+        if (FAILED(hr)) {
             Deactivate();
-            return E_FAIL;
+            return hr;
         }
         advised=true;
         return S_OK;
