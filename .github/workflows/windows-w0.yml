@@ -1,0 +1,24 @@
+name: Windows W0
+on:
+  push:
+    branches: [windows/w0-tsf]
+permissions:
+  contents: read
+jobs:
+  sandbox:
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - name: Fetch only this revision
+        shell: pwsh
+        run: |
+          git init -q
+          git fetch --depth=1 --no-tags https://github.com/TinyPandaGame/Retongue.git "$env:GITHUB_SHA"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git checkout -q --detach FETCH_HEAD
+      - name: Windows SDK AppContainer test
+        shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 || exit /b 1
+          cl /nologo /W4 /WX /EHsc /std:c++17 /MT /utf-8 Windows\tests\AppContainer.cpp advapi32.lib userenv.lib /Fe:probe.exe || exit /b 1
+          probe.exe
