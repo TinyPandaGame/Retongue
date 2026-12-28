@@ -28,26 +28,27 @@ int main(int argc,char**) {
     HR(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED));
     ComPtr<ITfThreadMgr> mgr;
     HR(CoCreateInstance(CLSID_TF_ThreadMgr,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&mgr)));
-    TfClientId owner{},tip{};
-    ComPtr<ITfThreadMgrEx> extended;
-    HR(mgr.As(&extended));
-    HR(extended->ActivateEx(&owner,TF_TMAE_NOACTIVATETIP));
-    ComPtr<ITfClientId> ids;
-    HR(mgr.As(&ids));
-    HR(ids->GetClientId(serviceId,&tip));
-    ComPtr<ITfTextInputProcessor> service;
-    HR(CoCreateInstance(serviceId,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&service)));
-    printf("W0 ids %lu %lu\\n",owner,tip);
-    HR(service->Activate(mgr.Get(),tip));
-    ComPtr<ITfKeyEventSink> keys;
-    HR(service.As(&keys));
+    TfClientId owner{};
+    HR(mgr->Activate(&owner));
     Box a(mgr.Get(),owner),b(mgr.Get(),owner),pw(mgr.Get(),owner,true);
+    HR(mgr->SetFocus(a.doc.Get()));
+    ComPtr<ITfInputProcessorProfileMgr> profiles;
+    HR(CoCreateInstance(CLSID_TF_InputProcessorProfiles,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&profiles)));
+    HR(profiles->ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR,language,serviceId,profileId,nullptr,0));
+    ComPtr<ITfKeystrokeMgr> keys;
+    HR(mgr.As(&keys));
+    CLSID active{};
+    HR(keys->GetForeground(&active));
+    CHECK(active==serviceId);
     auto press=[&](Box& box,UINT vk,BOOL expect=TRUE) {
         BOOL test{},again{},actual{};
-        HR(keys->OnTestKeyDown(box.ctx.Get(),vk,0,&test));
-        HR(keys->OnTestKeyDown(box.ctx.Get(),vk,0,&again));
+        ComPtr<ITfDocumentMgr> focused;
+        HR(mgr->GetFocus(&focused));
+        CHECK(focused.Get()==box.doc.Get());
+        HR(keys->TestKeyDown(vk,1,&test));
+        HR(keys->TestKeyDown(vk,1,&again));
         CHECK(test==again && test==expect);
-        HR(keys->OnKeyDown(box.ctx.Get(),vk,0,&actual));
+        HR(keys->KeyDown(vk,1,&actual));
         CHECK(actual==expect);
     };
     HR(mgr->SetFocus(pw.doc.Get()));
@@ -64,7 +65,7 @@ int main(int argc,char**) {
         puts("W0READY");
         CHECK(getchar()!=EOF);
         BOOL taken=TRUE;
-        HR(keys->OnKeyDown(a.ctx.Get(),'B',0,&taken));
+        HR(keys->KeyDown('B',1,&taken));
         CHECK(!taken && a.store->text==L"n");
         if (!taken) SendMessageW(a.store->hwnd,WM_CHAR,'b',0);
         CHECK(GetWindowTextLengthW(a.store->hwnd)==2);
@@ -101,6 +102,6 @@ int main(int argc,char**) {
         printf("W0PASS TSF %zu-bit 1000/1000 median=%.1f us p95=%.1f us\n",
             sizeof(void*)*8,(latency[499]+latency[500])/2,latency[949]);
     }
-    HR(service->Deactivate());
+    HR(profiles->DeactivateProfile(TF_PROFILETYPE_INPUTPROCESSOR,language,serviceId,profileId,nullptr,0));
     HR(mgr->Deactivate());
 }
