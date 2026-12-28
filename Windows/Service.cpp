@@ -68,8 +68,15 @@ bool safe(ITfContext* ctx,TfEditCookie ec) {
     if (SUCCEEDED(ctx->GetActiveView(&view)) && view && SUCCEEDED(view->GetWnd(&window)) && window) {
         wchar_t cls[64]{};
         GetClassNameW(window,cls,64);
-        nativeEdit=!_wcsicmp(cls,L"Edit") || !_wcsnicmp(cls,L"RichEdit",8);
-        if (nativeEdit && (GetWindowLongPtrW(window,GWL_STYLE)&ES_PASSWORD)) return false;
+        nativeEdit=!_wcsicmp(cls,L"Edit") || !_wcsicmp(cls,L"RichEdit20W")
+            || !_wcsicmp(cls,L"RichEdit50W") || !_wcsicmp(cls,L"RichEditD2DPT");
+        if (!_wcsnicmp(cls,L"RichEdit",8) || nativeEdit) {
+            auto style=GetWindowLongPtrW(window,GWL_STYLE);
+            if (!style || (style&(ES_PASSWORD|ES_READONLY))) return false;
+            nativeEdit=nativeEdit && GetFocus()==window
+                && GetWindowThreadProcessId(window,nullptr)==GetCurrentThreadId();
+            if (nativeEdit && SendMessageW(window,EM_GETPASSWORDCHAR,0,0)) return false;
+        }
     }
     TF_SELECTION sel{};
     ULONG n{};
@@ -80,7 +87,9 @@ bool safe(ITfContext* ctx,TfEditCookie ec) {
     if (FAILED(ctx->GetAppProperty(GUID_PROP_INPUTSCOPE,&property)) || !property) return false;
     VARIANT value{};
     HRESULT hr=property->GetValue(ec,range.Get(),&value);
-    bool allow=value.vt==VT_EMPTY && SUCCEEDED(hr);
+    // Some plain Windows edit controls return E_FAIL for an absent attribute.
+    // Never infer a safe input scope from a failed query on an opaque host.
+    bool allow=value.vt==VT_EMPTY && (SUCCEEDED(hr) || (hr==E_FAIL && nativeEdit));
     if (SUCCEEDED(hr) && value.vt==VT_UNKNOWN && value.punkVal) {
         ComPtr<ITfInputScope> scope;
         if (SUCCEEDED(value.punkVal->QueryInterface(IID_PPV_ARGS(&scope)))) {
@@ -161,7 +170,13 @@ class Service final : public ITfTextInputProcessorEx, public ITfKeyEventSink,
         auto current=comp;
         ComPtr<ITfRange> range;
         if (FAILED(current->GetRange(&range)) || !range) return false;
-        if (key!=VK_RETURN && FAILED(range->SetText(ec,0,reply.text,static_cast<LONG>(reply.length)))) return false;
+        if (key!=VK_RETURN) {
+            if (range->SetText(ec,0,reply.text,static_cast<LONG>(reply.length))!=S_OK) return false;
+            // A store can accept SetText but leave the insertion point empty.
+            // Check our range before collapsing it, without reading the document.
+            BOOL empty{};
+            if (reply.length && range->IsEmpty(ec,&empty)==S_OK && empty) return false;
+        }
         if (SUCCEEDED(range->Collapse(ec,TF_ANCHOR_END))) {
             TF_SELECTION sel{range.Get(),{TF_AE_NONE,FALSE}};
             ctx->SetSelection(ec,1,&sel);
@@ -174,11 +189,12 @@ class Service final : public ITfTextInputProcessorEx, public ITfKeyEventSink,
         }
         return true;
     }
-    struct Work { Service* self; ITfContext* ctx; ULONG key; bool test; bool secure; };
+    struct Work { Service* self; ITfContext* ctx; ULONG key; bool test; bool secure=false; bool handled=false; };
     static HRESULT apply(void* arg,TfEditCookie ec) {
         auto& w=*static_cast<Work*>(arg);
         if (!safe(w.ctx,ec)) { w.secure=true; return S_FALSE; }
-        return (w.test || w.self->update(w.ctx,ec,w.key)) ? S_OK : S_FALSE;
+        w.handled=w.test || w.self->update(w.ctx,ec,w.key);
+        return w.handled ? S_OK : S_FALSE;
     }
     HRESULT keyDown(ITfContext* ctx,WPARAM vk,bool test,BOOL* eaten) {
         if (!eaten) return E_POINTER;
@@ -202,13 +218,13 @@ class Service final : public ITfTextInputProcessorEx, public ITfKeyEventSink,
         ComPtr<Edit> edit;
         edit.Attach(new(std::nothrow) Edit);
         if (!edit) return S_OK;
-        Work w{this,ctx,key,test,false};
+        Work w{this,ctx,key,test};
         edit->data=&w;
         edit->action=apply;
         HRESULT result=E_FAIL;
         const auto hr=ctx->RequestEditSession(tid,edit.Get(),TF_ES_SYNC|(test? TF_ES_READ:TF_ES_READWRITE),&result);
         edit->action=nullptr;
-        *eaten=SUCCEEDED(hr) && result==S_OK;
+        *eaten=SUCCEEDED(hr) && result==S_OK && w.handled;
         if (!test && !*eaten) finish(!w.secure);
         return S_OK;
     }

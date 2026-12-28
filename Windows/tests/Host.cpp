@@ -111,13 +111,6 @@ int main(int argc,char** argv) {
     printf("W0 activation %08lx foreground %08lx selected %d\n",hr,fg,active==serviceId);
     HR(hr);
     CHECK(active==serviceId);
-    if (argc>1 && !strcmp(argv[1],"native")) {
-        nativeEdit(mgr.Get(),keys.Get());
-        HR(profiles->DeactivateProfile(TF_PROFILETYPE_INPUTPROCESSOR,language,serviceId,profileId,nullptr,0));
-        languages->ChangeCurrentLanguage(previous);
-        HR(mgr->Deactivate());
-        return 0;
-    }
     auto press=[&](Box& box,UINT vk,BOOL expect=TRUE) {
         BOOL test{},again{},actual{};
         ComPtr<ITfDocumentMgr> focused;
@@ -130,7 +123,9 @@ int main(int argc,char** argv) {
         HR(keys->KeyDown(vk,1,&actual));
         CHECK(actual==expect);
     };
-    if (argc>1 && !strcmp(argv[1],"reject")) {
+    if (argc>1 && !strcmp(argv[1],"native")) {
+        nativeEdit(mgr.Get(),keys.Get());
+    } else if (argc>1 && !strcmp(argv[1],"reject")) {
         a.store->ignoreWrite=true;
         BOOL taken{};
         HR(keys->TestKeyDown('N',1,&taken));
@@ -142,9 +137,7 @@ int main(int argc,char** argv) {
         press(a,'B');
         press(a,VK_RETURN);
         CHECK(a.store->text==L"b");
-        return 0;
-    }
-    if (argc>1 && !strcmp(argv[1],"missing")) {
+    } else if (argc>1 && !strcmp(argv[1],"missing")) {
         a.store->provideScope=false;
         pw.store->provideScope=false;
         pw.focus(mgr.Get());
@@ -154,60 +147,60 @@ int main(int argc,char** argv) {
         press(a,VK_RETURN);
         CHECK(a.store->text==L"n");
         puts("W0PASS native EDIT without input scope");
-        return 0;
-    }
-    pw.focus(mgr.Get());
-    auto signal=CreateEventW(nullptr,TRUE,FALSE,L"Local\\Retongue.W0.CI.Request");
-    CHECK(signal && ResetEvent(signal));
-    press(pw,'A',FALSE);
-    SetWindowLongPtrW(pw.store->hwnd,GWL_STYLE,GetWindowLongPtrW(pw.store->hwnd,GWL_STYLE)&~ES_PASSWORD);
-    press(pw,'A',FALSE);
-    CHECK(pw.store->text.empty() && WaitForSingleObject(signal,100)==WAIT_TIMEOUT);
-    a.focus(mgr.Get());
-    press(a,'N');
-    CHECK(WaitForSingleObject(signal,100)==WAIT_OBJECT_0);
-    CloseHandle(signal);
-    puts("W0PASS password zero RPC, positive control received");
-    if (argc>1) {
-        puts("W0READY");
-        CHECK(getchar()!=EOF);
-        BOOL taken=TRUE;
-        HR(keys->KeyDown('B',1,&taken));
-        CHECK(!taken && a.store->text==L"n");
-        if (!taken) SendMessageW(a.store->hwnd,WM_CHAR,'b',0);
-        CHECK(GetWindowTextLengthW(a.store->hwnd)==2);
-        puts("W0FALLBACK");
-        CHECK(getchar()!=EOF);
-        b.focus(mgr.Get());
-        press(b,'A');
-        press(b,VK_RETURN);
-        CHECK(b.store->text==L"a");
-        puts("W0PASS restart and passthrough");
     } else {
-        for (UINT ch : {'I','H','A','O'}) press(a,ch);
-        CHECK(a.store->text==L"nihao" && !a.store->ends);
-        press(a,VK_SPACE);
-        CHECK(a.store->text==L"你好（测试）");
-        press(a,VK_RETURN);
-        CHECK(a.store->text==L"你好（测试）" && a.store->ends==1);
-        press(a,'X');
-        b.focus(mgr.Get());
-        CHECK(a.store->text==L"你好（测试）x" && a.store->ends==2);
-        press(b,'Y');
+        pw.focus(mgr.Get());
+        auto signal=CreateEventW(nullptr,TRUE,FALSE,L"Local\\Retongue.W0.CI.Request");
+        CHECK(signal && ResetEvent(signal));
+        press(pw,'A',FALSE);
+        SetWindowLongPtrW(pw.store->hwnd,GWL_STYLE,GetWindowLongPtrW(pw.store->hwnd,GWL_STYLE)&~ES_PASSWORD);
+        press(pw,'A',FALSE);
+        CHECK(pw.store->text.empty() && WaitForSingleObject(signal,100)==WAIT_TIMEOUT);
         a.focus(mgr.Get());
-        CHECK(b.store->text==L"y" && b.store->ends==1);
-        using namespace std::chrono;
-        std::array<double,1000> latency{};
-        for (auto& us : latency) {
-            auto t=steady_clock::now();
-            press(a,'Z');
-            us=duration<double,std::micro>(steady_clock::now()-t).count();
+        press(a,'N');
+        CHECK(WaitForSingleObject(signal,100)==WAIT_OBJECT_0);
+        CloseHandle(signal);
+        puts("W0PASS password zero RPC, positive control received");
+        if (argc>1) {
+            puts("W0READY");
+            CHECK(getchar()!=EOF);
+            BOOL taken=TRUE;
+            HR(keys->KeyDown('B',1,&taken));
+            CHECK(!taken && a.store->text==L"n");
+            if (!taken) SendMessageW(a.store->hwnd,WM_CHAR,'b',0);
+            CHECK(GetWindowTextLengthW(a.store->hwnd)==2);
+            puts("W0FALLBACK");
+            CHECK(getchar()!=EOF);
+            b.focus(mgr.Get());
+            press(b,'A');
+            press(b,VK_RETURN);
+            CHECK(b.store->text==L"a");
+            puts("W0PASS restart and passthrough");
+        } else {
+            for (UINT ch : {'I','H','A','O'}) press(a,ch);
+            CHECK(a.store->text==L"nihao" && !a.store->ends);
+            press(a,VK_SPACE);
+            CHECK(a.store->text==L"你好（测试）");
+            press(a,VK_RETURN);
+            CHECK(a.store->text==L"你好（测试）" && a.store->ends==1);
+            press(a,'X');
+            b.focus(mgr.Get());
+            CHECK(a.store->text==L"你好（测试）x" && a.store->ends==2);
+            press(b,'Y');
+            a.focus(mgr.Get());
+            CHECK(b.store->text==L"y" && b.store->ends==1);
+            using namespace std::chrono;
+            std::array<double,1000> latency{};
+            for (auto& us : latency) {
+                auto t=steady_clock::now();
+                press(a,'Z');
+                us=duration<double,std::micro>(steady_clock::now()-t).count();
+            }
+            press(a,VK_RETURN);
+            CHECK(a.store->text==L"你好（测试）x"+std::wstring(1000,L'z') && a.store->ends==3);
+            std::sort(latency.begin(),latency.end());
+            printf("W0PASS TSF %zu-bit 1000/1000 median=%.1f us p95=%.1f us\n",
+                sizeof(void*)*8,(latency[499]+latency[500])/2,latency[949]);
         }
-        press(a,VK_RETURN);
-        CHECK(a.store->text==L"你好（测试）x"+std::wstring(1000,L'z') && a.store->ends==3);
-        std::sort(latency.begin(),latency.end());
-        printf("W0PASS TSF %zu-bit 1000/1000 median=%.1f us p95=%.1f us\n",
-            sizeof(void*)*8,(latency[499]+latency[500])/2,latency[949]);
     }
     HR(profiles->DeactivateProfile(TF_PROFILETYPE_INPUTPROCESSOR,language,serviceId,profileId,nullptr,0));
     languages->ChangeCurrentLanguage(previous);
