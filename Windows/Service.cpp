@@ -188,7 +188,7 @@ class Service final : public ITfTextInputProcessorEx, public ITfKeyEventSink,
         return (w.test || w.self->update(w.ctx,ec,w.key)) ? S_OK : S_FALSE;
     }
     HRESULT keyDown(ITfContext* ctx,WPARAM vk,bool test,BOOL* eaten) {
-        if (!eaten) return E_POINTER;
+        TRACE(3);\n        if (!eaten) return E_POINTER;
         *eaten=FALSE;
         if (!ctx || !mgr || disabled(ctx) || disabled(mgr.Get())) {
             TRACE(2);

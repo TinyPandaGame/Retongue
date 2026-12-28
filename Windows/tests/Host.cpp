@@ -21,6 +21,17 @@ struct Box {
         HR(doc->CreateContext(id,0,static_cast<ITextStoreACP*>(store.Get()),&ctx,&ec));
         HR(doc->Push(ctx.Get()));
     }
+    void focus(ITfThreadMgr* mgr) {
+        ComPtr<ITfDocumentMgr> old;
+        HR(mgr->AssociateFocus(store->hwnd,doc.Get(),&old));
+        ShowWindow(store->hwnd,SW_SHOW);
+        SetActiveWindow(store->hwnd);
+        SetFocus(store->hwnd);
+        MSG msg{};
+        while (PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) DispatchMessageW(&msg);
+        HR(mgr->SetFocus(doc.Get()));
+        CHECK(GetFocus()==store->hwnd);
+    }
     ~Box(){ doc->Pop(TF_POPF_ALL); }
 };
 int main(int argc,char**) {
@@ -31,7 +42,7 @@ int main(int argc,char**) {
     TfClientId owner{};
     HR(mgr->Activate(&owner));
     Box a(mgr.Get(),owner),b(mgr.Get(),owner),pw(mgr.Get(),owner,true);
-    HR(mgr->SetFocus(a.doc.Get()));
+    a.focus(mgr.Get());
     ComPtr<ITfInputProcessorProfileMgr> profiles;
     HR(CoCreateInstance(CLSID_TF_InputProcessorProfiles,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&profiles)));
     ComPtr<ITfInputProcessorProfiles> languages;
@@ -53,13 +64,16 @@ int main(int argc,char**) {
     printf("W0 activation %08lx foreground %08lx selected %d\n",hr,fg,active==serviceId);
     ComPtr<ITfTextInputProcessor> service;
     ComPtr<ITfKeyEventSink> direct;
-    if (active!=serviceId) {
+    BOOL canRoute=FALSE;
+    HR(keys->TestKeyDown('A',1,&canRoute));
+    if (active!=serviceId || !canRoute) {
         ComPtr<ITfClientId> ids;
         HR(mgr.As(&ids));
         TfClientId tip{};
         HR(ids->GetClientId(serviceId,&tip));
         HR(CoCreateInstance(serviceId,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&service)));
         HR(service.As(&direct));
+        if (active==serviceId) HR(keys->UnadviseKeyEventSink(tip));
         HR(service->Activate(mgr.Get(),tip));
         puts("W0 direct TSF callbacks; desktop selection not tested");
     }
@@ -75,12 +89,12 @@ int main(int argc,char**) {
         HR(direct ? direct->OnKeyDown(box.ctx.Get(),vk,1,&actual) : keys->KeyDown(vk,1,&actual));
         CHECK(actual==expect);
     };
-    HR(mgr->SetFocus(pw.doc.Get()));
+    pw.focus(mgr.Get());
     auto signal=CreateEventW(nullptr,TRUE,FALSE,L"Local\\Retongue.W0.CI.Request");
     CHECK(signal && ResetEvent(signal));
     press(pw,'A',FALSE);
     CHECK(pw.store->text.empty() && WaitForSingleObject(signal,100)==WAIT_TIMEOUT);
-    HR(mgr->SetFocus(a.doc.Get()));
+    a.focus(mgr.Get());
     press(a,'N');
     CHECK(WaitForSingleObject(signal,100)==WAIT_OBJECT_0);
     CloseHandle(signal);
@@ -95,7 +109,7 @@ int main(int argc,char**) {
         CHECK(GetWindowTextLengthW(a.store->hwnd)==2);
         puts("W0FALLBACK");
         CHECK(getchar()!=EOF);
-        HR(mgr->SetFocus(b.doc.Get()));
+        b.focus(mgr.Get());
         press(b,'A');
         press(b,VK_RETURN);
         CHECK(b.store->text==L"a");
@@ -108,10 +122,10 @@ int main(int argc,char**) {
         press(a,VK_RETURN);
         CHECK(a.store->text==L"你好（测试）" && a.store->ends==1);
         press(a,'X');
-        HR(mgr->SetFocus(b.doc.Get()));
+        b.focus(mgr.Get());
         CHECK(a.store->text==L"你好（测试）x" && a.store->ends==2);
         press(b,'Y');
-        HR(mgr->SetFocus(a.doc.Get()));
+        a.focus(mgr.Get());
         CHECK(b.store->text==L"y" && b.store->ends==1);
         using namespace std::chrono;
         std::array<double,1000> latency{};
