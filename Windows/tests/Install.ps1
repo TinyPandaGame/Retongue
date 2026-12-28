@@ -24,11 +24,13 @@ try {
     Start-Sleep -Seconds 2
     if (!(Get-Process Retongue -ErrorAction SilentlyContinue)) { throw 'W0FAIL startup' }
     Write-Host 'W0PASS install x64 + x86 and launch'
+    $failed = @()
     foreach ($arch in 'x64','x86') {
         & ".\$arch\Host.exe"
-        if ($LASTEXITCODE) { throw "W0FAIL host $arch" }
+        if ($LASTEXITCODE) { $failed += $arch; continue }
         & "$PSScriptRoot\Restart.ps1" $arch
     }
+    if ($failed) { throw "W0FAIL host $failed" }
 } finally {
     Invoke-Setup '.\x64\TestSetup.exe' '/uninstall /silent' 0
     Confirm-Clean

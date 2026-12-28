@@ -234,7 +234,10 @@ public:
         if (SUCCEEDED(hr)) hr=mgr.As(&keys);
         if (SUCCEEDED(hr)) hr=source->AdviseSink(__uuidof(ITfThreadMgrEventSink),static_cast<ITfThreadMgrEventSink*>(this),&docs);
         if (SUCCEEDED(hr)) hr=source->AdviseSink(__uuidof(ITfThreadFocusSink),static_cast<ITfThreadFocusSink*>(this),&focus);
-        if (SUCCEEDED(hr)) hr=keys->AdviseKeyEventSink(id,this,TRUE);
+        if (SUCCEEDED(hr)) {
+            hr=keys->AdviseKeyEventSink(id,this,TRUE);
+            if (FAILED(hr)) { Deactivate(); return MAKE_HRESULT(SEVERITY_ERROR,FACILITY_ITF,0x401); }
+        }
         if (FAILED(hr)) {
             Deactivate();
             return hr;
