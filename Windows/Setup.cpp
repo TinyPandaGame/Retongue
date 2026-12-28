@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <shlobj.h>
 #include <winternl.h>
+extern "C" __declspec(dllimport) LONG NTAPI RtlGetVersion(PRTL_OSVERSIONINFOW);
 #include "Identifiers.h"
 #include "Task.h"
 using std::wstring;

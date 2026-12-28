@@ -1,12 +1,16 @@
 #include "Client.h"
 #include <cassert>
 #include <cstdio>
-int main() {
+#include "Sandbox.h"
+int main(int argc,char**) {
+    DWORD isolated{},size{};
+    assert(GetTokenInformation(GetCurrentProcessToken(),TokenIsAppContainer,&isolated,sizeof(isolated),&size));
+    assert((argc>1)==(isolated!=0));
     W0Reply reply{};
     Request r{};
     auto rc=exchangeLocal(r,reply);
     printf("RPC %zu-bit: %lu\n",sizeof(void*)*8,rc);
-    if (rc) return 1;
+    if (rc) return static_cast<int>(rc);
     r.version=9;
     assert(exchangeLocal(r,reply)==ERROR_REVISION_MISMATCH);
     r={1,1,2,1,500,1};
@@ -27,4 +31,5 @@ int main() {
     other.key=discard;
     assert(exchangeLocal(other,reply)==0);
     puts("RPC invalid, size, version and context tests OK");
+    return isolated ? 0 : sandbox();
 }

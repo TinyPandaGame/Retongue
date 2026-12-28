@@ -27,6 +27,7 @@ try {
     foreach ($arch in 'x64','x86') {
         & ".\$arch\Host.exe"
         if ($LASTEXITCODE) { throw "W0FAIL host $arch" }
+        & "$PSScriptRoot\Restart.ps1" $arch
     }
 } finally {
     Invoke-Setup '.\x64\TestSetup.exe' '/uninstall /silent' 0
