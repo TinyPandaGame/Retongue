@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cstdio>
 #include <array>
+#include <richedit.h>
 
 #define CHECK(x) do { if (!(x)) { printf("W0FAIL line %d\n",__LINE__); exit(1); } } while (0)
 #define HR(x) do { HRESULT code=(x); if (FAILED(code)) { printf("W0FAIL line %d code %08lx\n",__LINE__,code); exit(1); } } while (0)
@@ -34,7 +35,52 @@ struct Box {
     }
     ~Box(){ doc->Pop(TF_POPF_ALL); }
 };
-int main(int argc,char**) {
+// No Store, SetWindowText, WM_CHAR injection or custom drawing in this test.
+void nativeEdit(ITfThreadMgr* mgr,ITfKeystrokeMgr* keys) {
+    CHECK(LoadLibraryW(L"msftedit.dll"));
+    HWND parent=CreateWindowW(L"STATIC",L"",WS_OVERLAPPEDWINDOW,0,0,480,180,
+                              nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+    HWND field=CreateWindowW(MSFTEDIT_CLASS,L"",WS_CHILD|WS_VISIBLE|ES_AUTOHSCROLL,5,5,400,70,
+                             parent,nullptr,GetModuleHandleW(nullptr),nullptr);
+    CHECK(parent && field);
+    SendMessageW(field,EM_SETEDITSTYLE,SES_USECTF,SES_USECTF);
+    ShowWindow(parent,SW_SHOW);
+    SetActiveWindow(parent);
+    SetFocus(field);
+    auto pump=[] {
+        MSG msg{};
+        while (PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    };
+    pump();
+    CHECK(GetFocus()==field);
+    ComPtr<ITfDocumentMgr> doc;
+    ComPtr<ITfContext> ctx;
+    HR(mgr->GetFocus(&doc));
+    CHECK(doc);
+    HR(doc->GetTop(&ctx));
+    CHECK(ctx);
+    auto press=[&](UINT key,const wchar_t* expected) {
+        BOOL test{},actual{};
+        LPARAM flags=1|(static_cast<LPARAM>(MapVirtualKeyW(key,MAPVK_VK_TO_VSC))<<16);
+        HR(keys->TestKeyDown(key,flags,&test));
+        CHECK(test);
+        HR(keys->KeyDown(key,flags,&actual));
+        CHECK(actual);
+        pump();
+        wchar_t text[32]{};
+        GetWindowTextW(field,text,32);
+        CHECK(!wcscmp(text,expected));
+    };
+    press('N',L"n"); press('I',L"ni"); press('H',L"nih"); press('A',L"niha"); press('O',L"nihao");
+    press(VK_SPACE,L"你好（测试）");
+    press(VK_RETURN,L"你好（测试）");
+    DestroyWindow(parent);
+    puts("W0PASS native RichEdit preedit and commit");
+}
+int main(int argc,char** argv) {
     setvbuf(stdout,nullptr,_IONBF,0);
     HR(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED));
     ComPtr<ITfThreadMgr> mgr;
@@ -65,6 +111,13 @@ int main(int argc,char**) {
     printf("W0 activation %08lx foreground %08lx selected %d\n",hr,fg,active==serviceId);
     HR(hr);
     CHECK(active==serviceId);
+    if (argc>1 && !strcmp(argv[1],"native")) {
+        nativeEdit(mgr.Get(),keys.Get());
+        HR(profiles->DeactivateProfile(TF_PROFILETYPE_INPUTPROCESSOR,language,serviceId,profileId,nullptr,0));
+        languages->ChangeCurrentLanguage(previous);
+        HR(mgr->Deactivate());
+        return 0;
+    }
     auto press=[&](Box& box,UINT vk,BOOL expect=TRUE) {
         BOOL test{},again{},actual{};
         ComPtr<ITfDocumentMgr> focused;
@@ -77,6 +130,32 @@ int main(int argc,char**) {
         HR(keys->KeyDown(vk,1,&actual));
         CHECK(actual==expect);
     };
+    if (argc>1 && !strcmp(argv[1],"reject")) {
+        a.store->ignoreWrite=true;
+        BOOL taken{};
+        HR(keys->TestKeyDown('N',1,&taken));
+        CHECK(taken);
+        HR(keys->KeyDown('N',1,&taken));
+        CHECK(!taken && a.store->text.empty());
+        puts("W0PASS ignored write returned to host");
+        a.store->ignoreWrite=false;
+        press(a,'B');
+        press(a,VK_RETURN);
+        CHECK(a.store->text==L"b");
+        return 0;
+    }
+    if (argc>1 && !strcmp(argv[1],"missing")) {
+        a.store->provideScope=false;
+        pw.store->provideScope=false;
+        pw.focus(mgr.Get());
+        press(pw,'A',FALSE);
+        a.focus(mgr.Get());
+        press(a,'N');
+        press(a,VK_RETURN);
+        CHECK(a.store->text==L"n");
+        puts("W0PASS native EDIT without input scope");
+        return 0;
+    }
     pw.focus(mgr.Get());
     auto signal=CreateEventW(nullptr,TRUE,FALSE,L"Local\\Retongue.W0.CI.Request");
     CHECK(signal && ResetEvent(signal));

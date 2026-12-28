@@ -27,6 +27,14 @@ try {
     Write-Host 'W0PASS install x64 + x86 and launch'
     $failed = @()
     foreach ($arch in 'x64','x86') {
+        foreach ($mode in 'native','reject','missing') {
+            Write-Host "W0 test $arch $mode"
+            & ".\$arch\Host.exe" $mode
+            if ($LASTEXITCODE) { $failed += "$arch-$mode" }
+        }
+    }
+    if ($failed) { throw "W0FAIL input $failed" }
+    foreach ($arch in 'x64','x86') {
         & ".\$arch\Host.exe"
         if ($LASTEXITCODE) { $failed += $arch; continue }
         try { & "$PSScriptRoot\Restart.ps1" $arch } catch { Write-Host "W0FAIL restart $_"; $failed += $arch }

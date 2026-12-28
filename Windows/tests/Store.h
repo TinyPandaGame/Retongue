@@ -10,6 +10,7 @@ using Microsoft::WRL::ComPtr;
 // Minimal in-memory host. Windows owns the TSF context, lock and ranges.
 struct Store final : ITextStoreACP, ITfContextOwnerCompositionSink, ITfInputScope {
     bool sensitive=false, requested=false;
+    bool provideScope=true, ignoreWrite=false;
     STDMETHODIMP GetInputScopes(InputScope** scopes,UINT* n) override {
         *scopes=static_cast<InputScope*>(CoTaskMemAlloc(sizeof(InputScope)));
         if (!*scopes) return E_OUTOFMEMORY;
@@ -78,6 +79,10 @@ struct Store final : ITextStoreACP, ITfContextOwnerCompositionSink, ITfInputScop
     }
     STDMETHODIMP SetText(DWORD,LONG a,LONG b,const WCHAR* p,ULONG n,TS_TEXTCHANGE* change) override {
         if (a<0 || b<a || static_cast<size_t>(b)>text.size()) return TS_E_INVALIDPOS;
+        if (ignoreWrite) {
+            if (change) *change={a,b,b};
+            return S_OK;
+        }
         text.replace(a,b-a,p?p:L"",n);
         SetWindowTextW(hwnd,text.c_str());
         sel.acpStart=sel.acpEnd=a+static_cast<LONG>(n);
@@ -108,7 +113,7 @@ struct Store final : ITextStoreACP, ITfContextOwnerCompositionSink, ITfInputScop
         *next=b; *found=FALSE; *offset=0; return S_OK;
     }
     STDMETHODIMP RetrieveRequestedAttrs(ULONG cap,TS_ATTRVAL* val,ULONG* n) override {
-        *n=cap && requested ? 1:0;
+        *n=cap && requested && provideScope ? 1:0;
         if (*n) {
             *val={};
             val->idAttr=GUID_PROP_INPUTSCOPE;
