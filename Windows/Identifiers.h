@@ -1,0 +1,7 @@
+#pragma once
+#include <msctf.h>
+// Published identities are shared by both registry views.
+inline constexpr GUID serviceId={0x732aae7a,0xd2f6,0x42a7,{0xa2,0xb5,0x36,0x3d,0xdf,0x2a,0x0e,0x58}};
+inline constexpr GUID profileId={0x163ee5fa,0x0ca4,0x49a5,{0x87,0xe2,0x0e,0xe4,0x9c,0x42,0xa2,0x3a}};
+inline constexpr LANGID language=0x0804;
+inline constexpr wchar_t comKey[]=L"SOFTWARE\\Classes\\CLSID\\{732AAE7A-D2F6-42A7-A2B5-363DDF2A0E58}";

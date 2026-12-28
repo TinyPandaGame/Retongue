@@ -36,3 +36,25 @@ jobs:
           $portable = (Start-Process .\portable.exe -ArgumentList /ci -Wait -PassThru -NoNewWindow).ExitCode
           Write-Host "SDK=$sdk Portable=$portable"
           if ($sdk -ne 0 -or $portable -ne 0) { throw 'Local RPC diagnostic failed' }
+      - name: Build and exercise W0
+        shell: pwsh
+        run: |
+          .\Windows\build.cmd
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $server = Start-Process .\Windows\out\x64\Retongue.exe -PassThru
+          try {
+            Start-Sleep -Seconds 1
+            foreach ($arch in 'x64','x86') {
+              & ".\Windows\out\$arch\Protocol.exe"
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            }
+          } finally { if (!$server.HasExited) { $server.Kill() } }
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          git init -q
+          git fetch --depth=1 --no-tags https://github.com/TinyPandaGame/Retongue.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          g++ -std=c++17 -Wall -Wextra -Werror Windows/tests/CompositionTest.cpp -o "$RUNNER_TEMP/unit"
+          "$RUNNER_TEMP/unit"

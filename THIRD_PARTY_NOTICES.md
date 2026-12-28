@@ -91,3 +91,10 @@ and disable user dictionaries. The four selected source dictionaries, essay,
 symbols and Hong Kong conversion data are distributed separately, unmodified.
 The ODbL maps dictionary is excluded. Full terms are provided in
 ThirdPartyLicenses/rime-cantonese-CC-BY-4.0.txt.
+
+## Windows TSF shell
+
+The COM factory in Windows/Service.cpp adapts windows/dllmain.cpp from
+[madeye/ds-input](https://github.com/madeye/ds-input/tree/8467a16b401f0ce679fe081602208f8247debca7/windows).
+Copyright (c) 2026 Max Lv. [MIT license](Windows/LICENSE.ds-input.txt).
+The Windows installer includes the license. No upstream IME identifiers or engine are used.
