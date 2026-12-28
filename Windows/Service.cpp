@@ -1,4 +1,10 @@
 #include <initializer_list>
+#ifdef W0_TRACE
+#include <cstdio>
+#define TRACE(code) do { printf("W0 gate %d status %08lx\n",__LINE__,static_cast<ULONG>(code)); fflush(stdout); } while(0)
+#else
+#define TRACE(code) ((void)0)
+#endif
 // COM factory adapted from ds-input windows/dllmain.cpp. See LICENSE.ds-input.txt.
 #include "Client.h"
 #include "Identifiers.h"
@@ -46,37 +52,38 @@ public:
 
 bool disabled(IUnknown* owner) {
     ComPtr<ITfCompartmentMgr> mgr;
-    if (!owner || FAILED(owner->QueryInterface(IID_PPV_ARGS(&mgr)))) return true;
+    if (!owner || FAILED(owner->QueryInterface(IID_PPV_ARGS(&mgr)))) { TRACE(1); return true; }
     for (auto key : {&GUID_COMPARTMENT_KEYBOARD_DISABLED,&GUID_COMPARTMENT_EMPTYCONTEXT}) {
         ComPtr<ITfCompartment> c;
-        if (FAILED(mgr->GetCompartment(*key,&c))) return true;
+        if (FAILED(mgr->GetCompartment(*key,&c))) { TRACE(1); return true; }
         VARIANT v{};
         HRESULT hr=c->GetValue(&v);
         bool stop=FAILED(hr) || (v.vt!=VT_EMPTY && (v.vt!=VT_I4 || v.lVal!=0));
+        if (stop) TRACE(hr);
         VariantClear(&v);
-        if (stop) return true;
+        if (stop) { TRACE(1); return true; }
     }
-    return false;
+    { TRACE(0); return false; }
 }
 
 bool safe(ITfContext* ctx,TfEditCookie ec) {
     TF_STATUS status{};
-    if (FAILED(ctx->GetStatus(&status)) || (status.dwDynamicFlags&TF_SD_READONLY)) return false;
+    if (FAILED(ctx->GetStatus(&status)) || (status.dwDynamicFlags&TF_SD_READONLY)) { TRACE(0); return false; }
     ComPtr<ITfContextView> view;
     HWND window{};
     if (SUCCEEDED(ctx->GetActiveView(&view)) && view && SUCCEEDED(view->GetWnd(&window)) && window) {
         wchar_t cls[64]{};
         GetClassNameW(window,cls,64);
         if ((!_wcsicmp(cls,L"Edit") || !_wcsnicmp(cls,L"RichEdit",8))
-             && (GetWindowLongPtrW(window,GWL_STYLE)&ES_PASSWORD)) return false;
+             && (GetWindowLongPtrW(window,GWL_STYLE)&ES_PASSWORD)) { TRACE(0); return false; }
     }
     TF_SELECTION sel{};
     ULONG n{};
-    if (FAILED(ctx->GetSelection(ec,TF_DEFAULT_SELECTION,1,&sel,&n)) || n!=1 || !sel.range) return false;
+    if (FAILED(ctx->GetSelection(ec,TF_DEFAULT_SELECTION,1,&sel,&n)) || n!=1 || !sel.range) { TRACE(0); return false; }
     ComPtr<ITfRange> range;
     range.Attach(sel.range);
     ComPtr<ITfReadOnlyProperty> property;
-    if (FAILED(ctx->GetAppProperty(GUID_PROP_INPUTSCOPE,&property)) || !property) return false;
+    if (FAILED(ctx->GetAppProperty(GUID_PROP_INPUTSCOPE,&property)) || !property) { TRACE(0); return false; }
     VARIANT value{};
     HRESULT hr=property->GetValue(ec,range.Get(),&value);
     bool allow=SUCCEEDED(hr) && value.vt==VT_EMPTY;
@@ -92,6 +99,7 @@ bool safe(ITfContext* ctx,TfEditCookie ec) {
             CoTaskMemFree(modes);
         }
     }
+    if (!allow) { TRACE(hr); TRACE(value.vt); }
     VariantClear(&value);
     return allow;
 }
@@ -183,6 +191,7 @@ class Service final : public ITfTextInputProcessorEx, public ITfKeyEventSink,
         if (!eaten) return E_POINTER;
         *eaten=FALSE;
         if (!ctx || !mgr || disabled(ctx) || disabled(mgr.Get())) {
+            TRACE(2);
             if (!test) finish(false);
             return S_OK;
         }
@@ -208,6 +217,7 @@ class Service final : public ITfTextInputProcessorEx, public ITfKeyEventSink,
         const auto hr=ctx->RequestEditSession(tid,edit.Get(),TF_ES_SYNC|(test? TF_ES_READ:TF_ES_READWRITE),&result);
         edit->action=nullptr;
         *eaten=SUCCEEDED(hr) && result==S_OK;
+        if (!*eaten) { TRACE(hr); TRACE(result); }
         if (!test && !*eaten) finish(!w.secure);
         return S_OK;
     }
@@ -236,7 +246,7 @@ public:
         if (SUCCEEDED(hr)) hr=source->AdviseSink(__uuidof(ITfThreadFocusSink),static_cast<ITfThreadFocusSink*>(this),&focus);
         if (SUCCEEDED(hr)) {
             hr=keys->AdviseKeyEventSink(id,this,TRUE);
-            if (FAILED(hr)) { Deactivate(); return MAKE_HRESULT(SEVERITY_ERROR,FACILITY_ITF,0x401); }
+
         }
         if (FAILED(hr)) {
             Deactivate();

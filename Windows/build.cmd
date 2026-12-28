@@ -22,7 +22,7 @@ if "%1"=="x64" (
   %cc% /c w0_s.c || exit /b 1
   %cpp% ..\..\Server.cpp w0_s.obj %libs% /Fe:Retongue.exe /link /subsystem:windows || exit /b 1
 )
-%cpp% /LD ..\..\Service.cpp w0_c.obj %libs% /Fe:RetongueTSF.dll /link /def:..\..\Service.def || exit /b 1
+%cpp% /DW0_TRACE /LD ..\..\Service.cpp w0_c.obj %libs% /Fe:RetongueTSF.dll /link /def:..\..\Service.def || exit /b 1
 %cpp% ..\..\tests\Protocol.cpp w0_c.obj %libs% userenv.lib /Fe:Protocol.exe || exit /b 1
 %cpp% ..\..\tests\Host.cpp %libs% /Fe:Host.exe || exit /b 1
 if "%1"=="x64" (

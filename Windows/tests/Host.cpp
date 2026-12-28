@@ -70,6 +70,7 @@ int main(int argc,char**) {
         CHECK(focused.Get()==box.doc.Get());
         HR(direct ? direct->OnTestKeyDown(box.ctx.Get(),vk,1,&test) : keys->TestKeyDown(vk,1,&test));
         HR(direct ? direct->OnTestKeyDown(box.ctx.Get(),vk,1,&again) : keys->TestKeyDown(vk,1,&again));
+        if (test!=again || test!=expect) printf("W0FAIL decision %d %d %d\n",expect,test,again);
         CHECK(test==again && test==expect);
         HR(direct ? direct->OnKeyDown(box.ctx.Get(),vk,1,&actual) : keys->KeyDown(vk,1,&actual));
         CHECK(actual==expect);
