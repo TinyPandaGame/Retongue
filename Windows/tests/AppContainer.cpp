@@ -14,12 +14,12 @@ extern "C" __declspec(dllimport) long RtlGetVersion(OSVERSIONINFOW*);
 #include <cstdio>
 extern "C" __declspec(dllimport) LONG NTAPI RtlGetVersion(OSVERSIONINFOW*);
 #endif
+#include "ProbeRpc64.h"
 
 static_assert(sizeof(void*) == 8 && sizeof(STARTUPINFOEXW) == 112 &&
               sizeof(SECURITY_CAPABILITIES) == 24 && sizeof(OSVERSIONINFOEXW) == 284);
 namespace {
-constexpr DWORD openFailure = 0x10000, readFailure = 0x20000, writeFailure = 0x30000;
-constexpr DWORD invalidToken = 0x40000, untested = 0xffffffff;
+constexpr DWORD untested = 0xffffffff;
 constexpr DWORD pathLimit = 1024;
 
 struct Handle {
@@ -45,7 +45,7 @@ bool same(const wchar_t* a, const wchar_t* b) {
     return *a == *b;
 }
 // All large buffers live in the zero-initialized data segment of each process.
-Text profile, clientPath, pipeName, command, aclText, display;
+Text profile, clientPath, command, aclText, display;
 wchar_t original[pathLimit], temp[pathLimit];
 alignas(16) BYTE attributes[4096];
 alignas(TOKEN_USER) BYTE userData[512];
@@ -53,6 +53,8 @@ OSVERSIONINFOEXW os;
 DWORD desktop = untested, sandbox = untested;
 DWORD cleanupError;
 const wchar_t* stage = L"启动";
+
+#include "LocalRpc.h"
 
 bool isSandbox(bool expected) {
     DWORD ac = 0, bytes = 0;
@@ -65,50 +67,10 @@ DWORD client(const wchar_t* id, bool isolated) {
     for (; id[n]; ++n)
         if (n >= 40 || id[n] < L'0' || id[n] > L'9') return ERROR_INVALID_DATA;
     if (!n) return ERROR_INVALID_DATA;
-    pipeName.add(L"\\\\.\\pipe\\LOCAL\\Retongue.W0.").add(id);
-    Handle h{CreateFileW(pipeName.value, FILE_READ_DATA | FILE_WRITE_DATA | SYNCHRONIZE, 0,
-                         nullptr, OPEN_EXISTING, SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr)};
-    if (h.h == INVALID_HANDLE_VALUE) return openFailure | (GetLastError() & 65535);
-    BYTE ping = 1, pong = 0;
-    DWORD bytes = 0;
-    if (!WriteFile(h.h, &ping, 1, &bytes, nullptr) || bytes != 1)
-        return writeFailure | (GetLastError() & 65535);
-    if (!ReadFile(h.h, &pong, 1, &bytes, nullptr) || bytes != 1)
-        return readFailure | (GetLastError() & 65535);
-    return pong == 2 ? 0 : ERROR_INVALID_DATA;
+    return probe(id);
 }
 
-DWORD exchange(HANDLE server, PROCESS_INFORMATION& pi) {
-    auto until = GetTickCount64() + 5000;
-    bool replied = false;
-    while (GetTickCount64() < until) {
-        DWORD wait = WaitForSingleObject(pi.hProcess, 5);
-        if (wait == WAIT_OBJECT_0) {
-            DWORD code;
-            if (!GetExitCodeProcess(pi.hProcess, &code)) return GetLastError();
-            return code ? code : (replied ? 0 : ERROR_INVALID_DATA);
-        }
-        if (wait != WAIT_TIMEOUT) return GetLastError();
-        if (replied) continue;
-        DWORD available = 0;
-        if (!PeekNamedPipe(server, nullptr, 0, nullptr, &available, nullptr) || !available) continue;
-        DWORD pid, bytes;
-        if (available != 1 || !GetNamedPipeClientProcessId(server, &pid) || pid != pi.dwProcessId)
-            return ERROR_INVALID_DATA;
-        BYTE ping, pong = 2;
-        if (!ReadFile(server, &ping, 1, &bytes, nullptr) || bytes != 1 || ping != 1)
-            return ERROR_INVALID_DATA;
-        if (!WriteFile(server, &pong, 1, &bytes, nullptr) || bytes != 1) return ERROR_INVALID_DATA;
-        replied = true;
-    }
-    return ERROR_TIMEOUT;
-}
-
-DWORD attempt(PSID package, PSECURITY_DESCRIPTOR descriptor, const wchar_t* id, bool isolated) {
-    SECURITY_ATTRIBUTES sa{sizeof(sa), descriptor, 0};
-    Handle server{CreateNamedPipeW(pipeName.value, PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
-        PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_REJECT_REMOTE_CLIENTS, 1, 128, 128, 0, &sa)};
-    if (server.h == INVALID_HANDLE_VALUE) return GetLastError();
+DWORD attempt(PSID package, const wchar_t* id, bool isolated, bool negative = false) {
     STARTUPINFOEXW si{};
     SECURITY_CAPABILITIES caps{};
     caps.AppContainerSid = package;
@@ -128,12 +90,12 @@ DWORD attempt(PSID package, PSECURITY_DESCRIPTOR descriptor, const wchar_t* id, 
     command.add(L"\"").add(clientPath.value).add(isolated ? L"\" /sandbox " : L"\" /desktop ").add(id);
     PROCESS_INFORMATION pi{};
     BOOL ok = CreateProcessW(clientPath.value, command.value, nullptr, nullptr, 0,
-        isolated ? EXTENDED_STARTUPINFO_PRESENT : 0, nullptr, nullptr, &si.StartupInfo, &pi);
+        CREATE_SUSPENDED | (isolated ? EXTENDED_STARTUPINFO_PRESENT : 0), nullptr, nullptr, &si.StartupInfo, &pi);
     DWORD last = GetLastError();
     if (isolated) DeleteProcThreadAttributeList(si.lpAttributeList);
     if (!ok) return last;
     Handle process{pi.hProcess}, thread{pi.hThread};
-    DWORD rc = exchange(server.h, pi);
+    DWORD rc = exchange(pi, isolated, negative);
     if (rc && WaitForSingleObject(pi.hProcess, 0) == WAIT_TIMEOUT) {
         TerminateProcess(pi.hProcess, ERROR_TIMEOUT);
         WaitForSingleObject(pi.hProcess, 1000);
@@ -181,15 +143,21 @@ DWORD perform(PSID package, const wchar_t* id) {
     if (!SetFileAttributesW(clientPath.value, FILE_ATTRIBUTE_NORMAL)) return GetLastError();
     if (!SetFileSecurityW(clientPath.value, DACL_SECURITY_INFORMATION, fileAcl.p)) return GetLastError();
     aclText.len = 0;
-    aclText.add(L"D:P(A;;GA;;;").add(owner).add(L")(A;;0x00100003;;;").add(app).add(L")S:(ML;;NW;;;LW)");
-    Local pipeAcl;
+    aclText.add(L"D:P(A;;GA;;;").add(owner).add(L")(A;;GA;;;").add(app).add(L")S:(ML;;NW;;;LW)");
+    Local rpcAcl;
     if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(aclText.value, SDDL_REVISION_1,
-                                                              &pipeAcl.p, nullptr)) return GetLastError();
+                                                              &rpcAcl.p, nullptr)) return GetLastError();
+    Service service;
+    DWORD rc = service.start(id, rpcAcl.p);
+    if (rc) return rc;
     stage = L"普通桌面进程";
-    desktop = attempt(package, pipeAcl.p, id, false);
+    desktop = attempt(package, id, false);
     if (desktop) return desktop;
+    stage = L"非授权进程对照";
+    isolation = attempt(package, id, false, true);
+    if (isolation) return isolation;
     stage = L"沙盒进程";
-    sandbox = attempt(package, pipeAcl.p, id, true);
+    sandbox = attempt(package, id, true);
     return sandbox;
 }
 Text identifier;
@@ -201,12 +169,11 @@ DWORD run() {
     n = GetTempPathW(pathLimit, temp);
     if (!n || n > 900) return ERROR_INVALID_DATA;
     identifier.number(GetCurrentProcessId()).number(GetTickCount64());
-    profile.add(L"Retongue.W0.").add(identifier.value);
+    profile.add(L"Retongue.RpcProbe.").add(identifier.value);
     clientPath.add(temp).add(profile.value).add(L".exe");
-    pipeName.add(L"\\\\.\\pipe\\LOCAL\\Retongue.W0.").add(identifier.value);
     PSID sid = nullptr;
     stage = L"创建临时沙盒";
-    HRESULT hr = CreateAppContainerProfile(profile.value, L"Retongue W0", L"IPC test", nullptr, 0, &sid);
+    HRESULT hr = CreateAppContainerProfile(profile.value, L"Retongue W0", L"Local RPC test", nullptr, 0, &sid);
     if (hr < 0) return static_cast<DWORD>(hr);
     DWORD rc = perform(sid, identifier.value);
     FreeSid(sid);
@@ -217,9 +184,11 @@ DWORD run() {
 const wchar_t* status(DWORD value) {
     if (value == untested) return L"未运行";
     if (!value) return L"往返成功";
-    if ((value >> 16) == 1) return L"打开管道失败";
-    if ((value >> 16) == 2) return L"接收失败";
-    if ((value >> 16) == 3) return L"发送失败";
+    if ((value >> 16) == 1) return L"RPC 绑定失败";
+    if ((value >> 16) == 2) return L"身份校验失败";
+    if ((value >> 16) == 3) return L"RPC 调用失败";
+    if (value == denied) return L"服务端拒绝";
+    if (value == badReply) return L"应答校验失败";
     if (value == invalidToken) return L"进程身份校验失败";
     if (value == ERROR_TIMEOUT) return L"等待超时";
     return L"检测未完成";
@@ -242,20 +211,28 @@ DWORD execute(int argc, LPWSTR* argv) {
     DWORD rc = run();
     DWORD code = (rc >> 16) >= 1 && (rc >> 16) <= 3 ? rc & 65535 : rc;
     if (!ci) {
-        display.add(L"系统版本  ").number(os.dwBuildNumber).add(L"   ·   x64\n\n桌面进程    ").add(status(desktop))
-            .add(L"\n沙盒进程    ").add(status(sandbox));
+        display.add(L"Windows  ").number(os.dwBuildNumber).add(L"   ·   x64   ·   ncalrpc\n")
+            .add(L"每组 100 次往返，耗时单位为微秒（μs）\n\n桌面进程    ").add(status(desktop));
+        if (!desktop) showStats(timings[0]);
+        display.add(L"\n\n沙盒进程    ").add(status(sandbox));
+        if (!sandbox) showStats(timings[1]);
+        display.add(L"\n\n未授权进程    ").add(isolation == untested ? L"未运行" : isolation ? L"验证失败" : L"已拒绝");
         if (rc) display.add(L"\n出错步骤    ").add(stage).add(L"\n错误代码    ").number(code);
         if (cleanupError) display.add(L"\n临时资源清理失败    ").number(cleanupError);
         display.add(L"\n\n按 Ctrl+C 可复制本窗口结果。\n本次仅检测通信，未安装输入法。");
-        MessageBoxW(nullptr, display.value, L"Retongue 0.0.4  ·  W0 通信检测", rc || cleanupError ? MB_ICONWARNING : MB_ICONINFORMATION);
+        MessageBoxW(nullptr, display.value, L"Retongue 0.0.4  ·  W0 本地 RPC 检测", rc || cleanupError ? MB_ICONWARNING : MB_ICONINFORMATION);
     }
 #ifndef PROBE_PORTABLE
-    else std::printf("build=%lu desktop=%lu sandbox=%lu error=%lu cleanup=%lu\n",
-                     os.dwBuildNumber, desktop, sandbox, code, cleanupError);
+    else {
+        std::printf("build=%lu desktop=%lu sandbox=%lu isolation=%lu error=%lu cleanup=%lu\n",
+                    os.dwBuildNumber, desktop, sandbox, isolation, code, cleanupError);
+        for (auto s : timings) std::printf("us: first=%lu median=%lu p95=%lu max=%lu\n",
+                                           s.first, s.p50, s.p95, s.largest);
+    }
 #endif
     if (cleanupError) return 4;
     if (!rc) return 0;
-    return !desktop && sandbox == (openFailure | 2) ? 2 : 1;
+    return 1;
 }
 }
 #ifdef PROBE_PORTABLE

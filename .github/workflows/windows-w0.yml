@@ -26,18 +26,13 @@ jobs:
           for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%i"
           if not defined VSROOT exit /b 1
           call "%VSROOT%\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 || exit /b 1
-          cl /nologo /W4 /WX /EHsc /std:c++17 /MT /utf-8 Windows\tests\AppContainer.cpp advapi32.lib userenv.lib user32.lib shell32.lib ntdll.lib /Fe:sdk.exe || exit /b 1
+          cl /nologo /W4 /WX /EHsc /std:c++17 /MT /utf-8 Windows\tests\AppContainer.cpp advapi32.lib userenv.lib user32.lib shell32.lib ntdll.lib rpcrt4.lib /Fe:sdk.exe || exit /b 1
           clang++ -target x86_64-pc-windows-msvc -DPROBE_PORTABLE -std=c++17 -Wall -Wextra -Werror -fno-exceptions -fno-rtti -O2 -c Windows\tests\AppContainer.cpp -o probe.obj || exit /b 1
-          lld-link /entry:entry /subsystem:windows /nodefaultlib /dynamicbase /nxcompat /highentropyva /timestamp:0 probe.obj kernel32.lib advapi32.lib userenv.lib user32.lib shell32.lib ntdll.lib /out:portable.exe || exit /b 1
+          lld-link /entry:entry /subsystem:windows /nodefaultlib /dynamicbase /nxcompat /highentropyva /timestamp:0 probe.obj kernel32.lib advapi32.lib userenv.lib user32.lib shell32.lib ntdll.lib rpcrt4.lib /out:portable.exe || exit /b 1
       - name: Compare the SDK and portable diagnostics
         shell: pwsh
         run: |
           $sdk = (Start-Process .\sdk.exe -ArgumentList /ci -Wait -PassThru -NoNewWindow).ExitCode
           $portable = (Start-Process .\portable.exe -ArgumentList /ci -Wait -PassThru -NoNewWindow).ExitCode
-          Write-Host "SDK=$sdk Portable=$portable (0=both connected, 2=desktop passed but sandbox could not find pipe)"
-          if ($sdk -ne $portable -or $sdk -notin @(0,2)) { throw 'Diagnostic failure' }
-          "connectivity=$sdk" >> $env:GITHUB_ENV
-      - name: Require sandbox connectivity for W0
-        shell: pwsh
-        run: |
-          if ($env:connectivity -ne '0') { throw 'Desktop passed but AppContainer returned ERROR_FILE_NOT_FOUND (2). W0 remains blocked.' }
+          Write-Host "SDK=$sdk Portable=$portable"
+          if ($sdk -ne 0 -or $portable -ne 0) { throw 'Local RPC diagnostic failed' }
