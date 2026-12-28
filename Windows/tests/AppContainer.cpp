@@ -1,159 +1,268 @@
-// Windows SDK only. No TSF registration, keystrokes, desktop or package dependencies.
-// Test a desktop pipe server and an AppContainer with no network capabilities.
+// Private Windows x64 diagnostic. No TSF registration, keyboard access or network.
+// Build with the Windows SDK, or use the small ABI declarations on a non-Windows host.
+#ifdef PROBE_PORTABLE
+#include "ProbeWin64.h"
+using OSVERSIONINFOW = OSVERSIONINFOEXW;
+extern "C" __declspec(dllimport) long RtlGetVersion(OSVERSIONINFOW*);
+#else
 #define WIN32_LEAN_AND_MEAN
 #define _WIN32_WINNT 0x0A00
 #include <windows.h>
 #include <userenv.h>
 #include <sddl.h>
-#include <aclapi.h>
+#include <shellapi.h>
 #include <cstdio>
-#include <string>
-#include <vector>
+extern "C" __declspec(dllimport) LONG NTAPI RtlGetVersion(OSVERSIONINFOW*);
+#endif
 
+static_assert(sizeof(void*) == 8 && sizeof(STARTUPINFOEXW) == 112 &&
+              sizeof(SECURITY_CAPABILITIES) == 24 && sizeof(OSVERSIONINFOEXW) == 284);
 namespace {
-int error(const char* event, DWORD code = GetLastError()) {
-    std::printf("%s error=%lu\n", event, code);
-    return 1;
-}
+constexpr DWORD openFailure = 0x10000, readFailure = 0x20000, writeFailure = 0x30000;
+constexpr DWORD invalidToken = 0x40000, untested = 0xffffffff;
+constexpr DWORD pathLimit = 1024;
+
 struct Handle {
     HANDLE h;
     ~Handle() { if (h && h != INVALID_HANDLE_VALUE) CloseHandle(h); }
 };
-struct Profile {
-    std::wstring name;
-    PSID sid{};
-    ~Profile() {
-        if (sid) {
-            FreeSid(sid);
-            DeleteAppContainerProfile(name.c_str());
+struct Text {
+    wchar_t value[2048];
+    unsigned len;
+    Text& add(const wchar_t* s) {
+        while (*s && len < 2047) value[len++] = *s++;
+        value[len] = 0;
+        return *this;
+    }
+    Text& number(unsigned long long n) {
+        if (n >= 10) number(n / 10);
+        wchar_t digit[] = {static_cast<wchar_t>(L'0' + n % 10), 0};
+        return add(digit);
+    }
+};
+bool same(const wchar_t* a, const wchar_t* b) {
+    while (*a && *a == *b) { ++a; ++b; }
+    return *a == *b;
+}
+// All large buffers live in the zero-initialized data segment of each process.
+Text profile, clientPath, pipeName, command, aclText, display;
+wchar_t original[pathLimit], temp[pathLimit];
+alignas(16) BYTE attributes[4096];
+alignas(TOKEN_USER) BYTE userData[512];
+OSVERSIONINFOEXW os;
+DWORD desktop = untested, sandbox = untested;
+DWORD cleanupError;
+const wchar_t* stage = L"启动";
+
+bool isSandbox(bool expected) {
+    DWORD ac = 0, bytes = 0;
+    return GetTokenInformation(GetCurrentProcessToken(), TokenIsAppContainer,
+                               &ac, sizeof(ac), &bytes) && (ac != 0) == expected;
+}
+DWORD client(const wchar_t* id, bool isolated) {
+    if (!isSandbox(isolated)) return invalidToken;
+    unsigned n = 0;
+    for (; id[n]; ++n)
+        if (n >= 40 || id[n] < L'0' || id[n] > L'9') return ERROR_INVALID_DATA;
+    if (!n) return ERROR_INVALID_DATA;
+    pipeName.add(L"\\\\.\\pipe\\LOCAL\\Retongue.W0.").add(id);
+    Handle h{CreateFileW(pipeName.value, FILE_READ_DATA | FILE_WRITE_DATA | SYNCHRONIZE, 0,
+                         nullptr, OPEN_EXISTING, SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr)};
+    if (h.h == INVALID_HANDLE_VALUE) return openFailure | (GetLastError() & 65535);
+    BYTE ping = 1, pong = 0;
+    DWORD bytes = 0;
+    if (!WriteFile(h.h, &ping, 1, &bytes, nullptr) || bytes != 1)
+        return writeFailure | (GetLastError() & 65535);
+    if (!ReadFile(h.h, &pong, 1, &bytes, nullptr) || bytes != 1)
+        return readFailure | (GetLastError() & 65535);
+    return pong == 2 ? 0 : ERROR_INVALID_DATA;
+}
+
+DWORD exchange(HANDLE server, PROCESS_INFORMATION& pi) {
+    auto until = GetTickCount64() + 5000;
+    bool replied = false;
+    while (GetTickCount64() < until) {
+        DWORD wait = WaitForSingleObject(pi.hProcess, 5);
+        if (wait == WAIT_OBJECT_0) {
+            DWORD code;
+            if (!GetExitCodeProcess(pi.hProcess, &code)) return GetLastError();
+            return code ? code : (replied ? 0 : ERROR_INVALID_DATA);
+        }
+        if (wait != WAIT_TIMEOUT) return GetLastError();
+        if (replied) continue;
+        DWORD available = 0;
+        if (!PeekNamedPipe(server, nullptr, 0, nullptr, &available, nullptr) || !available) continue;
+        DWORD pid, bytes;
+        if (available != 1 || !GetNamedPipeClientProcessId(server, &pid) || pid != pi.dwProcessId)
+            return ERROR_INVALID_DATA;
+        BYTE ping, pong = 2;
+        if (!ReadFile(server, &ping, 1, &bytes, nullptr) || bytes != 1 || ping != 1)
+            return ERROR_INVALID_DATA;
+        if (!WriteFile(server, &pong, 1, &bytes, nullptr) || bytes != 1) return ERROR_INVALID_DATA;
+        replied = true;
+    }
+    return ERROR_TIMEOUT;
+}
+
+DWORD attempt(PSID package, PSECURITY_DESCRIPTOR descriptor, const wchar_t* id, bool isolated) {
+    SECURITY_ATTRIBUTES sa{sizeof(sa), descriptor, 0};
+    Handle server{CreateNamedPipeW(pipeName.value, PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
+        PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_REJECT_REMOTE_CLIENTS, 1, 128, 128, 0, &sa)};
+    if (server.h == INVALID_HANDLE_VALUE) return GetLastError();
+    STARTUPINFOEXW si{};
+    SECURITY_CAPABILITIES caps{};
+    caps.AppContainerSid = package;
+    si.StartupInfo.cb = isolated ? sizeof(si) : sizeof(si.StartupInfo);
+    if (isolated) {
+        SIZE_T size = sizeof(attributes);
+        si.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attributes);
+        if (!InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &size)) return GetLastError();
+        if (!UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
+                                       &caps, sizeof(caps), nullptr, nullptr)) {
+            DWORD rc = GetLastError();
+            DeleteProcThreadAttributeList(si.lpAttributeList);
+            return rc;
+        }
+    }
+    command.len = 0;
+    command.add(L"\"").add(clientPath.value).add(isolated ? L"\" /sandbox " : L"\" /desktop ").add(id);
+    PROCESS_INFORMATION pi{};
+    BOOL ok = CreateProcessW(clientPath.value, command.value, nullptr, nullptr, 0,
+        isolated ? EXTENDED_STARTUPINFO_PRESENT : 0, nullptr, nullptr, &si.StartupInfo, &pi);
+    DWORD last = GetLastError();
+    if (isolated) DeleteProcThreadAttributeList(si.lpAttributeList);
+    if (!ok) return last;
+    Handle process{pi.hProcess}, thread{pi.hThread};
+    DWORD rc = exchange(server.h, pi);
+    if (rc && WaitForSingleObject(pi.hProcess, 0) == WAIT_TIMEOUT) {
+        TerminateProcess(pi.hProcess, ERROR_TIMEOUT);
+        WaitForSingleObject(pi.hProcess, 1000);
+    }
+    return rc;
+}
+
+struct Local {
+    void* p = nullptr;
+    ~Local() { if (p) LocalFree(p); }
+};
+struct TempClient {
+    bool created = false;
+    ~TempClient() {
+        if (!created) return;
+        for (int i = 0; i < 10; ++i) {
+            if (DeleteFileW(clientPath.value)) return;
+            cleanupError = GetLastError();
+            Sleep(50);
+            if (i < 9) cleanupError = 0;
         }
     }
 };
-int client(const wchar_t* name, bool sandbox) {
-    DWORD ac = 0, n = 0;
-    if (!GetTokenInformation(GetCurrentProcessToken(), TokenIsAppContainer, &ac,
-                             sizeof(ac), &n) || (ac != 0) != sandbox) return 20;
-    Handle pipe{CreateFileW(name, FILE_READ_DATA | FILE_WRITE_DATA | SYNCHRONIZE,
-        0, nullptr, OPEN_EXISTING, SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr)};
-    if (pipe.h == INVALID_HANDLE_VALUE) return 1000 + static_cast<int>(GetLastError());
-    BYTE ping = 1;
-    if (!WriteFile(pipe.h, &ping, 1, &n, nullptr) || n != 1) return 21;
-    return 0;
+DWORD perform(PSID package, const wchar_t* id) {
+    stage = L"准备当前用户和测试容器权限";
+    DWORD bytes;
+    if (!GetTokenInformation(GetCurrentProcessToken(), TokenUser, userData, sizeof(userData), &bytes))
+        return GetLastError();
+    LPWSTR owner = nullptr, app = nullptr;
+    if (!ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(userData)->User.Sid, &owner)) return GetLastError();
+    Local userSid{owner};
+    if (!ConvertSidToStringSidW(package, &app)) return GetLastError();
+    Local appSid{app};
+    // Do not grant access to the user's original executable. Make a temporary child copy.
+    aclText.add(L"D:P(A;;FA;;;").add(owner).add(L")(A;;FRFX;;;").add(app).add(L")");
+    Local fileAcl;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(aclText.value, SDDL_REVISION_1,
+                                                              &fileAcl.p, nullptr)) return GetLastError();
+    stage = L"准备临时测试进程";
+    TempClient child;
+    if (!CopyFileW(original, clientPath.value, 1)) return GetLastError();
+    child.created = true;
+    if (!SetFileSecurityW(clientPath.value, DACL_SECURITY_INFORMATION, fileAcl.p)) return GetLastError();
+    aclText.len = 0;
+    aclText.add(L"D:P(A;;GA;;;").add(owner).add(L")(A;;0x00100003;;;").add(app).add(L")S:(ML;;NW;;;LW)");
+    Local pipeAcl;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(aclText.value, SDDL_REVISION_1,
+                                                              &pipeAcl.p, nullptr)) return GetLastError();
+    stage = L"普通桌面进程";
+    desktop = attempt(package, pipeAcl.p, id, false);
+    if (desktop) return desktop;
+    stage = L"沙盒进程";
+    sandbox = attempt(package, pipeAcl.p, id, true);
+    return sandbox;
 }
-int run(const wchar_t* executable) {
-    const auto suffix = std::to_wstring(GetCurrentProcessId()) + L"." + std::to_wstring(GetTickCount64());
-    Profile profile{L"Retongue.W0." + suffix};
-    HRESULT hr = CreateAppContainerProfile(profile.name.c_str(), L"Retongue W0", L"IPC test",
-                                           nullptr, 0, &profile.sid);
-    if (FAILED(hr)) return error("profile", static_cast<DWORD>(hr));
-    // Give the disposable profile read/execute rights only to this disposable probe binary.
-    EXPLICIT_ACCESSW grant{};
-    grant.grfAccessPermissions = FILE_GENERIC_READ | FILE_GENERIC_EXECUTE;
-    grant.grfAccessMode = GRANT_ACCESS;
-    grant.Trustee.TrusteeForm = TRUSTEE_IS_SID;
-    grant.Trustee.ptstrName = static_cast<LPWSTR>(profile.sid);
-    PACL oldAcl{}, acl{};
-    PSECURITY_DESCRIPTOR descriptor{};
-    std::wstring path(executable);
-    DWORD rc = GetNamedSecurityInfoW(path.data(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION,
-        nullptr, nullptr, &oldAcl, nullptr, &descriptor);
-    if (rc != ERROR_SUCCESS) return error("get-acl",rc);
-    rc = SetEntriesInAclW(1, &grant, oldAcl, &acl);
-    if (rc == ERROR_SUCCESS)
-        rc = SetNamedSecurityInfoW(path.data(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION,
-                                     nullptr, nullptr, acl, nullptr);
-    LocalFree(acl);
-    LocalFree(descriptor);
-    if (rc != ERROR_SUCCESS) return error("grant-execute",rc);
-    std::wstring name = L"\\\\.\\pipe\\LOCAL\\Retongue.W0." + suffix;
-    // The normal user's SID and the restricted package SID must both pass the access check.
-    alignas(TOKEN_USER) BYTE buffer[512]{};
-    DWORD size{};
-    if (!GetTokenInformation(GetCurrentProcessToken(),TokenUser,buffer,sizeof(buffer),&size))
-        return error("user");
-    LPWSTR sid{};
-    if (!ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(buffer)->User.Sid,&sid))
-        return error("sid");
-    LPWSTR package{};
-    if (!ConvertSidToStringSidW(profile.sid, &package)) {
-        LocalFree(sid);
-        return error("package-sid");
+Text identifier;
+DWORD run() {
+    stage = L"读取本地运行环境";
+    if (!isSandbox(false)) return invalidToken;
+    DWORD n = GetModuleFileNameW(nullptr, original, pathLimit);
+    if (!n || n >= pathLimit) return ERROR_INVALID_DATA;
+    n = GetTempPathW(pathLimit, temp);
+    if (!n || n > 900) return ERROR_INVALID_DATA;
+    identifier.number(GetCurrentProcessId()).number(GetTickCount64());
+    profile.add(L"Retongue.W0.").add(identifier.value);
+    clientPath.add(temp).add(profile.value).add(L".exe");
+    pipeName.add(L"\\\\.\\pipe\\LOCAL\\Retongue.W0.").add(identifier.value);
+    PSID sid = nullptr;
+    stage = L"创建临时沙盒";
+    HRESULT hr = CreateAppContainerProfile(profile.value, L"Retongue W0", L"IPC test", nullptr, 0, &sid);
+    if (hr < 0) return static_cast<DWORD>(hr);
+    DWORD rc = perform(sid, identifier.value);
+    FreeSid(sid);
+    hr = DeleteAppContainerProfile(profile.value);
+    if (hr < 0) cleanupError = static_cast<DWORD>(hr);
+    return rc;
+}
+const wchar_t* status(DWORD value) {
+    if (value == untested) return L"未运行";
+    if (!value) return L"往返成功";
+    if ((value >> 16) == 1) return L"打开管道失败";
+    if ((value >> 16) == 2) return L"接收失败";
+    if ((value >> 16) == 3) return L"发送失败";
+    if (value == invalidToken) return L"进程身份校验失败";
+    if (value == ERROR_TIMEOUT) return L"等待超时";
+    return L"检测未完成";
+}
+DWORD execute(int argc, LPWSTR* argv) {
+    if (argc == 3 && same(argv[1], L"/sandbox")) return client(argv[2], true);
+    if (argc == 3 && same(argv[1], L"/desktop")) return client(argv[2], false);
+    bool ci = argc == 2 && same(argv[1], L"/ci");
+    if (!ci && argc != 1) return ERROR_INVALID_DATA;
+    os.dwOSVersionInfoSize = sizeof(os);
+    WORD process, native;
+    if (RtlGetVersion(reinterpret_cast<OSVERSIONINFOW*>(&os)) != 0 ||
+        !IsWow64Process2(GetCurrentProcess(), &process, &native) || native != 0x8664 ||
+        os.dwMajorVersion != 10 || (!ci && (os.wProductType != VER_NT_WORKSTATION ||
+        (os.dwBuildNumber != 19045 && os.dwBuildNumber < 22000)))) {
+        if (!ci) MessageBoxW(nullptr, L"请在 Windows 11 或 Windows 10 22H2 的 x64 电脑上运行。暂不支持 ARM。",
+                             L"Retongue  ·  系统不支持", MB_ICONWARNING);
+        return 3;
     }
-    std::wstring sddl = std::wstring(L"D:P(A;;GA;;;") + sid +
-        L")(A;;0x00100003;;;" + package + L")S:(ML;;NW;;;LW)";
-    LocalFree(package);
-    LocalFree(sid);
-    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(),SDDL_REVISION_1,
-                                                             &descriptor,nullptr))
-        return error("descriptor");
-    SECURITY_ATTRIBUTES security{sizeof(SECURITY_ATTRIBUTES),descriptor,FALSE};
-    Handle server{CreateNamedPipeW(name.c_str(),PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
-        PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_REJECT_REMOTE_CLIENTS,1,128,128,0,&security)};
-    DWORD last=GetLastError();
-    LocalFree(descriptor);
-    if (server.h == INVALID_HANDLE_VALUE) return error("create-pipe",last);
-    // Positive control. Use the same path, API and access flags before starting
-    // the isolated process. The control owns its own server instance.
-    if (int rcControl = client(name.c_str(), false)) return error("desktop-client", static_cast<DWORD>(rcControl));
-    DWORD count{};
-    BYTE control{};
-    if (!ReadFile(server.h,&control,1,&count,nullptr) || count!=1 || control!=1)
-        return error("desktop-read");
-    if (!DisconnectNamedPipe(server.h)) return error("disconnect");
-    CloseHandle(server.h);
-    server.h = INVALID_HANDLE_VALUE;
-    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(),SDDL_REVISION_1,
-                                                             &descriptor,nullptr))
-        return error("new-descriptor");
-    security.lpSecurityDescriptor = descriptor;
-    server.h=CreateNamedPipeW(name.c_str(),PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
-        PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_REJECT_REMOTE_CLIENTS,1,128,128,0,&security);
-    last=GetLastError();
-    LocalFree(descriptor);
-    if (server.h == INVALID_HANDLE_VALUE) return error("recreate-pipe",last);
-    std::puts("PASS desktop local pipe, same name and access");
-    SECURITY_CAPABILITIES capabilities{};
-    capabilities.AppContainerSid = profile.sid;
-    SIZE_T bytes{};
-    InitializeProcThreadAttributeList(nullptr,1,0,&bytes);
-    std::vector<BYTE> storage(bytes);
-    STARTUPINFOEXW si{};
-    si.StartupInfo.cb = sizeof(si);
-    si.lpAttributeList = reinterpret_cast<PPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
-    if (!InitializeProcThreadAttributeList(si.lpAttributeList,1,0,&bytes)) return error("attributes");
-    PROCESS_INFORMATION pi{};
-    std::wstring command = L"\"" + path + L"\" " + name;
-    BOOL ok=UpdateProcThreadAttribute(si.lpAttributeList,0,PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
-         &capabilities,sizeof(capabilities),nullptr,nullptr) &&
-         CreateProcessW(path.c_str(),command.data(),nullptr,nullptr,FALSE,
-            EXTENDED_STARTUPINFO_PRESENT,nullptr,L"C:\\Windows\\System32",&si.StartupInfo,&pi);
-    last=GetLastError();
-    DeleteProcThreadAttributeList(si.lpAttributeList);
-    if (!ok) return error("create-sandbox",last);
-    Handle process{pi.hProcess}, thread{pi.hThread};
-    if (WaitForSingleObject(process.h,5000)!=WAIT_OBJECT_0) {
-        TerminateProcess(process.h,1);
-        WaitForSingleObject(process.h,1000);
-        return error("child-timeout",WAIT_TIMEOUT);
+    DWORD rc = run();
+    DWORD code = (rc >> 16) >= 1 && (rc >> 16) <= 3 ? rc & 65535 : rc;
+    if (!ci) {
+        display.add(L"系统版本  ").number(os.dwBuildNumber).add(L"   ·   x64\n\n桌面进程    ").add(status(desktop))
+            .add(L"\n沙盒进程    ").add(status(sandbox));
+        if (rc) display.add(L"\n出错步骤    ").add(stage).add(L"\n错误代码    ").number(code);
+        if (cleanupError) display.add(L"\n临时资源清理失败    ").number(cleanupError);
+        display.add(L"\n\n请把本窗口的结果发回。\n本次仅检测通信，未安装输入法。");
+        MessageBoxW(nullptr, display.value, L"Retongue 0.0.4  ·  W0 通信检测", rc || cleanupError ? MB_ICONWARNING : MB_ICONINFORMATION);
     }
-    DWORD result{};
-    if (!GetExitCodeProcess(process.h,&result)) return error("exit");
-    if (result >= 1000 && result <= 66535) return error("sandbox-open-pipe",result-1000);
-    if (result) return error("sandbox-child",result);
-    DWORD available{};
-    if (!PeekNamedPipe(server.h,nullptr,0,nullptr,&available,nullptr) || available!=1)
-        return error("server-peek");
-    BYTE ping{};
-    if (!ReadFile(server.h,&ping,1,&size,nullptr) || size!=1 || ping!=1)
-        return error("server-read");
-    std::puts("PASS AppContainer -> desktop local pipe, fixed byte, no capabilities");
-    return 0;
+#ifndef PROBE_PORTABLE
+    else std::printf("build=%lu desktop=%lu sandbox=%lu error=%lu cleanup=%lu\n",
+                     os.dwBuildNumber, desktop, sandbox, code, cleanupError);
+#endif
+    if (cleanupError) return 4;
+    if (!rc) return 0;
+    return !desktop && sandbox == (openFailure | 2) ? 2 : 1;
 }
 }
-int wmain(int argc,wchar_t** argv) try {
-    if (argc==2) return client(argv[1], true);
-    wchar_t path[MAX_PATH]{};
-    DWORD n=GetModuleFileNameW(nullptr,path,MAX_PATH);
-    if (!n || n>=MAX_PATH) return error("probe-path");
-    return run(path);
-} catch (...) {return error("probe-exception",ERROR_UNHANDLED_EXCEPTION);}
+#ifdef PROBE_PORTABLE
+extern "C" void entry() {
+    int argc = 0;
+    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    DWORD result = argv ? execute(argc, argv) : ERROR_INVALID_DATA;
+    if (argv) LocalFree(argv);
+    ExitProcess(result);
+}
+#else
+int wmain(int argc, LPWSTR* argv) { return static_cast<int>(execute(argc,argv)); }
+#endif

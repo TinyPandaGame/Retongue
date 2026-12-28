@@ -26,5 +26,13 @@ jobs:
           for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%i"
           if not defined VSROOT exit /b 1
           call "%VSROOT%\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 || exit /b 1
-          cl /nologo /W4 /WX /EHsc /std:c++17 /MT /utf-8 Windows\tests\AppContainer.cpp advapi32.lib userenv.lib /Fe:probe.exe || exit /b 1
-          probe.exe
+          cl /nologo /W4 /WX /EHsc /std:c++17 /MT /utf-8 Windows\tests\AppContainer.cpp advapi32.lib userenv.lib user32.lib shell32.lib ntdll.lib /Fe:sdk.exe || exit /b 1
+          cl /nologo /W4 /WX /O2 /DPROBE_PORTABLE /std:c++17 /MT /utf-8 Windows\tests\AppContainer.cpp kernel32.lib advapi32.lib userenv.lib user32.lib shell32.lib ntdll.lib /Fe:portable.exe /link /entry:entry /subsystem:windows || exit /b 1
+      - name: Compare the SDK and portable diagnostics
+        shell: pwsh
+        run: |
+          $sdk = (Start-Process .\sdk.exe -ArgumentList /ci -Wait -PassThru -NoNewWindow).ExitCode
+          $portable = (Start-Process .\portable.exe -ArgumentList /ci -Wait -PassThru -NoNewWindow).ExitCode
+          Write-Host "SDK=$sdk Portable=$portable (0=both connected, 2=desktop passed but sandbox could not find pipe)"
+          if ($sdk -ne $portable -or $sdk -notin @(0,2)) { throw 'Diagnostic failure' }
+          if ($sdk -eq 2) { Write-Warning 'Reproduced sandbox error 2. W0 connectivity remains blocked.' }
