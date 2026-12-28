@@ -2,6 +2,51 @@ import XCTest
 @testable import RetongueCore
 
 final class InlineCompositionTests: XCTestCase {
+    func testExplicitPasteStartsPausedAndOnlyTranslatesOnRequest() {
+        var state = InlineComposition()
+        for invalid in ["", " ", "a\nb", String(repeating: "字", count: 281)] {
+            XCTAssertFalse(state.paste(invalid))
+            XCTAssertEqual(state.phase, .idle)
+        }
+        XCTAssertTrue(state.paste("TinyBox"))
+        XCTAssertEqual(state.phase, .paused)
+        state.select("写代码", reading: "xiedaima")
+        XCTAssertEqual(state.marked, "TinyBox写代码")
+        XCTAssertEqual(state.reading, "xiedaima")
+        XCTAssertEqual(state.phase, .paused)
+    }
+
+    func testPasteInterruptsPreviewWithoutLosingTypedTextOrInventingReadings() {
+        var state = InlineComposition()
+        state.select("你好", reading: "nihao")
+        let id = state.begin()
+        state.receive("你好\nHello", final: true, revision: id)
+        XCTAssertFalse(state.paste("a\rb"))
+        XCTAssertEqual(state.marked, "Hello")
+        XCTAssertEqual(state.revision, id)
+        XCTAssertTrue(state.paste(" 小熊🐼"))
+        state.fail("late", revision: id)
+        state.backspace()
+        state.select("来了", reading: "laile")
+        XCTAssertEqual(state.phase, .paused)
+        XCTAssertEqual(state.marked, "你好 小熊来了")
+        XCTAssertEqual(state.reading, "nihao laile")
+        XCTAssertEqual(state.finish(original: true), "你好 小熊来了")
+        XCTAssertFalse(state.hasPaste)
+    }
+
+    func testPasteNeverTruncatesAndClearsManualModeAfterUndo() {
+        var state = InlineComposition()
+        state.select(String(repeating: "你", count: 279), reading: "")
+        XCTAssertFalse(state.paste("两个"))
+        XCTAssertTrue(state.paste("🐼"))
+        XCTAssertTrue(state.full)
+        XCTAssertFalse(state.paste("多"))
+        state.backspace()
+        XCTAssertFalse(state.hasPaste)
+        XCTAssertEqual(state.phase, .waiting)
+    }
+
     func testSelectionStaysMarkedAndLateResponsesAreIgnored() {
         var state = InlineComposition()
         state.select("我玩颠倒", reading: "wowandiandao", preedit: "wo wan dian dao")

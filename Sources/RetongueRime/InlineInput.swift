@@ -29,6 +29,7 @@ public final class InlineInput {
         state.restore()
         guard !state.original.isEmpty else { return .render }
         if pair.direct { return finish(original: true).map(Effect.commit) ?? .render }
+        if state.hasPaste { return .render }
         return .translate
     }
 
@@ -105,8 +106,35 @@ public final class InlineInput {
         keepSelectedPrefix()
         engine.clear()
         snapshot = nil
+        state.select(spacedSpelling(spelling), reading: "")
+    }
+
+    private func spacedSpelling(_ spelling: String) -> String {
         let needsSpace = state.original.last.map { $0.isASCII && ($0.isLetter || $0.isNumber) } ?? false
-        state.select((needsSpace ? " " : "") + spelling, reading: "")
+        return (needsSpace ? " " : "") + spelling
+    }
+
+    public var canPaste: Bool { !pair.direct && !state.full }
+
+    /// Try the whole edit before clearing Rime. An oversized paste must not
+    /// consume the highlighted candidate, its reading, or a partial translation.
+    public func paste(_ text: String) -> Bool {
+        guard canPaste else { return false }
+        var next = state
+        if let snapshot {
+            if snapshot.prefersSpelling, let spelling = snapshot.spelling {
+                next.select(spacedSpelling(spelling), reading: "")
+            } else {
+                guard let selection = engine.commitPreview else { return false }
+                next.select(selection, reading: engine.rawInput, preedit: snapshot.preedit)
+            }
+            guard !next.limitReached else { return false }
+        }
+        guard next.paste(text) else { return false }
+        engine.clear()
+        snapshot = nil
+        state = next
+        return true
     }
 
     /// Split only unselected, contiguous letters. Nothing is sent to the
@@ -153,6 +181,32 @@ public final class InlineInput {
         let text = state.finish(original: original)
         engine.clear()
         return text
+    }
+
+    /// AppKit can end the marked range synchronously just before inserting a paste.
+    /// Resolve Rime once. Keep its value (not a live session) for that edit only.
+    public struct HostCommit {
+        fileprivate let composition: InlineComposition
+        fileprivate let revision: UInt64
+        fileprivate let pair: LanguagePair
+        public var text: String { composition.marked }
+    }
+
+    public func commitForHost() -> HostCommit {
+        resolve()
+        let composition = state
+        clear()
+        return HostCommit(composition: composition, revision: state.revision, pair: pair)
+    }
+
+    public func resume(_ commit: HostCommit, appending text: String) -> Bool {
+        guard state.phase == .idle, state.revision == commit.revision,
+              pair == commit.pair, !pair.direct else { return false }
+        var next = commit.composition
+        next.restore()
+        guard next.paste(text) else { return false }
+        state = next
+        return true
     }
 
     public func key(_ code: Int32, shift: Bool = false) -> Effect {
@@ -213,7 +267,7 @@ public final class InlineInput {
             if state.phase == .translated {
                 return finish().map(Effect.commit) ?? .render
             }
-            if !enter && !choosing && state.hasEnglish {
+            if !enter && !choosing && (state.hasEnglish || state.hasPaste) {
                 state.select(" ", reading: "")
                 return .render
             }
@@ -223,7 +277,7 @@ public final class InlineInput {
                     return .render
                 }
                 resolve()
-                if !enter || state.phase != .waiting { return .render }
+                if !enter || (state.phase != .waiting && !state.hasPaste) { return .render }
             }
             return .translate
 

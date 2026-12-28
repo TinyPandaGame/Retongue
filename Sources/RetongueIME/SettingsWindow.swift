@@ -63,6 +63,7 @@ enum SettingsProvider: Hashable {
 }
 
 struct SettingsForm: View {
+    @AppStorage(InputStatusMenu.preferenceKey) private var showStatusMenu = true
     private let service: TranslationService
     @State private var pair: LanguagePair
     @State private var scene: TranslationScene
@@ -130,6 +131,12 @@ struct SettingsForm: View {
             HStack {
                 Text("翻译方向").font(.title2.bold())
                 Spacer()
+                if onSaved == nil {
+                    Toggle("显示菜单栏 R 图标", isOn: $showStatusMenu)
+                        .toggleStyle(.switch).controlSize(.small)
+                        .accessibilityIdentifier("Retongue.ShowStatusMenu")
+                        .help("只在选中 Retongue 时显示，立即生效。点 R 可打开设置、切换方向、场景和服务。")
+                }
                 if onSaved != nil && !localSetup {
                     Button("先用本机输入") { pair.target = pair.source }
                         .help("将输入和输出设为同一语言，无需 API key")

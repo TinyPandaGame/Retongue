@@ -16,6 +16,10 @@ final class RetongueInputController: IMKInputController {
     private var lastValidAnchor: NSRect?
     private var fallbackPointer: NSPoint?
     private var layoutRefresh: Task<Void, Never>?
+    private var pasteAnchor: HostPasteAnchor?
+    private var pasteWatch: Task<Void, Never>?
+    private var reportedMark: NSRange?
+    private var hostCommit: (before: String, resolved: InlineInput.HostCommit)?
     private let panelController = PreviewPanelController.shared
     private var displayed = ""
     private var active = false
@@ -26,11 +30,20 @@ final class RetongueInputController: IMKInputController {
     override init!(server: IMKServer!, delegate: Any!, client inputClient: Any!) {
         super.init(server: server, delegate: delegate, client: inputClient)
         activeClient = inputClient as? any IMKTextInput
-        if let engine = try? AppEnvironment.shared.makeEngine() {
-            input = InlineInput(engine: engine)
-        }
         NotificationCenter.default.addObserver(self, selector: #selector(settingsChanged),
                                                name: TranslationService.changed, object: nil)
+    }
+
+    // IMK can create a controller before the installer's dictionary lock is
+    // released. Only cache successful creation, never a transient failure.
+    @discardableResult
+    private func ensureInput() -> InlineInput? {
+        if let input { return input }
+        guard let engine = try? AppEnvironment.shared.makeEngine() else { return nil }
+        let created = InlineInput(engine: engine)
+        input = created
+        syncDirection()
+        return created
     }
 
     override func menu() -> NSMenu! {
@@ -42,6 +55,9 @@ final class RetongueInputController: IMKInputController {
             entry.tag = tag
             entry.state = checked ? .on : .off
         }
+        item("Retongue 设置…", action: #selector(openSettings(_:)))
+        menu.addItem(.separator())
+        item("粘贴到当前句  \(InlinePaste.shortcut)", action: #selector(pasteIntoComposition(_:)))
         item("润色选中文字  \(SelectionAction.polish.shortcut)", action: #selector(polishSelection(_:)))
         item("翻译选中文字  \(pair.label)  \(SelectionAction.translate.shortcut)", action: #selector(translateSelection(_:)))
         menu.addItem(.separator())
@@ -60,7 +76,6 @@ final class RetongueInputController: IMKInputController {
                  checked: scene == service.scene)
         }
         menu.addItem(.separator())
-        item("Retongue 设置…", action: #selector(openSettings(_:)))
         item("使用引导…", action: #selector(openGuide(_:)))
         item("检查更新…", action: #selector(checkForUpdates(_:)))
         return menu
@@ -70,6 +85,124 @@ final class RetongueInputController: IMKInputController {
 
     @objc private func polishSelection(_ sender: Any?) { beginSelection(.polish) }
     @objc private func translateSelection(_ sender: Any?) { beginSelection(.translate) }
+
+    @objc private func pasteIntoComposition(_ sender: Any?) {
+        if !tryInlinePaste() { NSSound.beep() }
+    }
+
+    private func tryInlinePaste(requireComposition: Bool = false) -> Bool {
+        if IsSecureEventInputEnabled() || SettingsWindow.shared.isEditing { discard(); return false }
+        if hostCommit == nil, reconcileHostPaste() { return false }
+        guard active, let client = activeClient, let input = ensureInput(), input.canPaste,
+              !requireComposition || !displayed.isEmpty,
+              !editVisible, input.pair == service.direction else { return false }
+        let revision = input.state.revision
+        let pending = hostCommit
+        let caret = client.selectedRange()
+        let mark = client.markedRange()
+        func current() -> Bool {
+            guard active, let owner = activeClient, (owner as AnyObject) === (client as AnyObject),
+                  input.state.revision == revision, input.pair == service.direction, !editVisible,
+                  !IsSecureEventInputEnabled(), !SettingsWindow.shared.isEditing else { return false }
+            return client.selectedRange() == caret && client.markedRange() == mark
+        }
+        guard current() else { return false }
+        let text = InlinePaste.plainText(from: .general)
+        // The pasteboard owner may provide data lazily while focus changes.
+        if IsSecureEventInputEnabled() || SettingsWindow.shared.isEditing { discard(); return false }
+        guard let text, current() else { return false }
+        var replacement: NSRange?
+        if let pending {
+            let length = client.length()
+            guard mark.location == NSNotFound || mark.length == 0,
+                  let anchor = pasteAnchor,
+                  let range = anchor.committedRange(caret: caret, documentLength: length,
+                      prefixes: [pending.before, pending.resolved.text], read: {
+                          client.attributedSubstring(from: $0)?.string
+                      }),
+                  client.length() == length, current(), hostCommit != nil, pasteAnchor == anchor,
+                  input.resume(pending.resolved, appending: text) else { return false }
+            replacement = range
+            hostCommit = nil
+        } else {
+            guard input.paste(text) else { return false }
+        }
+        timer?.cancel()
+        timer = nil
+        session?.reset()
+        render(replacing: replacement)
+        return true
+    }
+
+    /// A menu or mouse paste need never send a key event to the input method.
+    /// Reclaim only our exact mark plus a verified insertion at the old caret.
+    @discardableResult
+    private func reconcileHostPaste(waitForInsertion: Bool = false) -> Bool {
+        guard active, let client = activeClient, let input, let anchor = pasteAnchor else { return false }
+        if IsSecureEventInputEnabled() || SettingsWindow.shared.isEditing { discard(); return true }
+        let revision = input.state.revision
+        func current() -> Bool {
+            guard active, let owner = activeClient, (owner as AnyObject) === (client as AnyObject),
+                  input.state.revision == revision, pasteAnchor == anchor else { return false }
+            if IsSecureEventInputEnabled() || SettingsWindow.shared.isEditing { discard(); return false }
+            return true
+        }
+        let mark = client.markedRange()
+        let caret = client.selectedRange()
+        guard current() else { return true }
+        let pending = hostCommit
+        let sameMark = pending == nil && mark == reportedMark
+        // IMK can cache the old marked range after the editor unmarks. The
+        // selection and length can already reflect the editor's completed paste.
+        if sameMark && !anchor.caretMovedPastMark(caret) {
+            pasteWatch?.cancel()
+            pasteWatch = nil
+            return false
+        }
+        // Some editors retain the raw preedit when they unmark, others use
+        // the candidate returned by commitComposition. Both belong to us.
+        let raw = pending?.before ?? displayed
+        let resolved = pending?.resolved.text ?? raw
+        let length = client.length()
+        if waitForInsertion, mark.location == NSNotFound || mark.length == 0,
+           anchor.isAtInsertionPoint(caret: caret, documentLength: length),
+           [raw, resolved].contains(where: {
+               anchor.replacingMark(length: $0.utf16.count).map { NSMaxRange($0.marked) == caret.location } == true
+           }) {
+            watchHostPaste(revision: revision)
+            return true
+        }
+        func append() -> NSRange? {
+            let prefixes = raw == resolved ? [raw] : [raw, resolved].sorted { $0.utf16.count > $1.utf16.count }
+            for prefix in prefixes {
+                guard let prefixAnchor = anchor.replacingMark(length: prefix.utf16.count),
+                      let range = prefixAnchor.extendedRange(caret: caret, documentLength: length),
+                      current(), let value = client.attributedSubstring(from: range),
+                      !prefixes.contains(where: { $0.utf16.elementsEqual(value.string.utf16) }),
+                      let addition = prefixAnchor.insertion(in: value.string, original: prefix, range: range)
+                else { continue }
+                guard client.markedRange() == mark, client.selectedRange() == caret, client.length() == length,
+                      current(), input.pair == service.direction else { return nil }
+                let accepted = pending.map { input.resume($0.resolved, appending: addition) } ?? input.paste(addition)
+                return accepted ? range : nil
+            }
+            return nil
+        }
+        // The host already owns the visible text. Never commit it again if
+        // the focus moved, the old mark was edited, or the append is invalid.
+        guard sameMark || mark.location == NSNotFound || mark.length == 0, let range = append() else {
+            if current() && !(waitForInsertion && pending != nil) { discard() }
+            return true
+        }
+        hostCommit = nil
+        pasteWatch?.cancel()
+        pasteWatch = nil
+        timer?.cancel()
+        timer = nil
+        session?.reset()
+        render(replacing: range)
+        return true
+    }
 
     // IMKit wraps the selected item in a dictionary. AppKit sends it directly.
     private func menuEntry(_ sender: Any?) -> NSMenuItem? {
@@ -125,40 +258,86 @@ final class RetongueInputController: IMKInputController {
     }
 
     @objc private func checkForUpdates(_ sender: Any?) {
-        commitComposition(activeClient)
+        finishNow(activeClient)
         UpdateWindow.shared.show()
     }
 
     @objc private func openGuide(_ sender: Any?) {
-        commitComposition(activeClient)
+        finishNow(activeClient)
         SettingsWindow.shared.show(guide: true)
     }
 
     @objc func openSettings(_ sender: Any?) {
-        commitComposition(activeClient)
+        finishNow(activeClient)
         SettingsWindow.shared.show()
     }
 
     override func activateServer(_ sender: Any!) {
+        if active, let owner = activeClient, let next = sender as? any IMKTextInput,
+           (owner as AnyObject) !== (next as AnyObject) {
+            finishNow(owner)
+        }
         cancelSelection()
         resetAnchor()
         activeClient = sender as? any IMKTextInput
         active = true
         RetongueApplicationDelegate.presentSetupIfNeeded()
         if IsSecureEventInputEnabled() { discard(); return }
+        ensureInput()
         syncDirection()
     }
 
     override func deactivateServer(_ sender: Any!) {
-        commitComposition(sender)
+        finishNow(sender)
         active = false
         activeClient = nil
     }
 
+    override func inputControllerWillClose() {
+        active = false
+        activeClient = nil
+        discard()
+        input = nil
+        NotificationCenter.default.removeObserver(self)
+        super.inputControllerWillClose()
+    }
+
     override func commitComposition(_ sender: Any!) {
+        if IsSecureEventInputEnabled() || SettingsWindow.shared.isEditing { discard(); return }
+        guard hostCommit == nil else { return }
+        guard active, let client = activeClient, let input, input.canPaste, let anchor = pasteAnchor,
+              !displayed.isEmpty, client.markedRange() == reportedMark else { finishNow(sender); return }
+        let before = displayed
+        let resolved = input.commitForHost()
+        let revision = input.state.revision
+        end(resolved.text, in: client)
+        guard active, let owner = activeClient, (owner as AnyObject) === (client as AnyObject),
+              input.state.revision == revision, !IsSecureEventInputEnabled() else { return }
+        // An input menu may stay open beyond the editor's short paste watch.
+        // Keep the snapshot for an explicit paste until another key or focus change.
+        pasteAnchor = anchor
+        hostCommit = (before, resolved)
+        watchHostPaste(revision: revision)
+    }
+
+    private func watchHostPaste(revision: UInt64) {
+        guard pasteWatch == nil else { return }
+        pasteWatch = Task { [weak self] in
+            // An editor may unmark first, with or without calling commitComposition.
+            for attempt in 1...10 {
+                do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+                guard let self, self.active, self.input?.state.revision == revision else { return }
+                self.reconcileHostPaste(waitForInsertion: self.hostCommit != nil || attempt < 10)
+            }
+            self?.pasteWatch = nil
+        }
+    }
+
+    private func finishNow(_ sender: Any!) {
         if IsSecureEventInputEnabled() { discard(); return }
-        let text = input?.finish()
         let client = (sender as? any IMKTextInput) ?? activeClient
+        if hostCommit != nil || (pasteAnchor != nil && client?.markedRange() != reportedMark) { discard(); return }
+        let text = input?.finish()
         end(text, in: client)
     }
 
@@ -333,13 +512,29 @@ final class RetongueInputController: IMKInputController {
     }
 
     override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
-        guard let event, event.type == .keyDown, let input else { return false }
+        guard let event, event.type == .keyDown else { return false }
         if IsSecureEventInputEnabled() || SettingsWindow.shared.isEditing { discard(); return false }
         guard let client = (sender as? any IMKTextInput) ?? activeClient else { return false }
+        if let owner = activeClient, (owner as AnyObject) !== (client as AnyObject) {
+            finishNow(owner)
+        }
         activeClient = client
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         active = true
+        guard let input = ensureInput() else { return false }
         let held = flags.intersection([.command, .control, .option, .shift])
+        let composing = input.state.phase != .idle && !displayed.isEmpty
+        if !editVisible, !input.pair.direct, InlinePaste.shouldInsert(event.keyCode, held, composing: composing) {
+            if event.isARepeat { return true }
+            if tryInlinePaste(requireComposition: held == [.command]) { return true }
+            if held == [.command] { return false }
+            NSSound.beep()
+            return true
+        }
+        if hostCommit != nil && pasteWatch == nil { discard() }
+        reconcileHostPaste()
+        guard active, !IsSecureEventInputEnabled(), !SettingsWindow.shared.isEditing else { return false }
+        if InlinePaste.isSystemEdit(event.keyCode, held), !editVisible { return false }
         if held == [.control, .option], let action = SelectionAction(keyCode: event.keyCode) {
             guard input.state.phase == .idle, displayed.isEmpty else { return false }
             if !event.isARepeat { beginSelection(action) }
@@ -364,7 +559,7 @@ final class RetongueInputController: IMKInputController {
         guard input.pair == service.direction else { return false }
         guard flags.isDisjoint(with: [.command, .control, .option]),
               let key = rimeKeyMapping(for: event, modifiers: flags) else {
-            commitComposition(sender)
+            finishNow(sender)
             return false
         }
 
@@ -378,7 +573,7 @@ final class RetongueInputController: IMKInputController {
         let previous = input.state.revision
         switch input.key(code, shift: shift) {
         case .pass:
-            if !displayed.isEmpty { commitComposition(client) }
+            if !displayed.isEmpty { finishNow(client) }
             return false
         case .commit(let text):
             end(text, in: client)
@@ -392,7 +587,7 @@ final class RetongueInputController: IMKInputController {
                 let delay = service.debounce
                 timer = Task { [weak self] in
                     do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
-                    guard let self, self.input?.state.revision == revision else { return }
+                    guard let self, self.input?.state.revision == revision, !self.reconcileHostPaste(waitForInsertion: true) else { return }
                     self.translate()
                 }
             }
@@ -442,12 +637,12 @@ final class RetongueInputController: IMKInputController {
         if IsSecureEventInputEnabled() { discard(); return }
         session.translate(text: input.state.original, reading: input.state.reading, alternative: alternative,
                          onRoute: { [weak self] _ in
-            guard let self, self.input?.state.revision == revision else { return }
+            guard let self, self.input?.state.revision == revision, !self.reconcileHostPaste(waitForInsertion: true) else { return }
             self.render()
         }) {
             [weak self] text, final, error in
             guard let self, let input = self.input, input.state.revision == revision,
-                  self.activeClient != nil else { return }
+                  self.activeClient != nil, !self.reconcileHostPaste(waitForInsertion: true) else { return }
             if IsSecureEventInputEnabled() { self.discard(); return }
             if error { input.fail(text, revision: revision) }
             else { input.receive(text, final: final, revision: revision) }
@@ -455,13 +650,15 @@ final class RetongueInputController: IMKInputController {
         }
     }
 
-    private func render() {
+    private func render(replacing range: NSRange? = nil) {
         guard let client = activeClient, let input else { return }
+        pasteWatch?.cancel()
+        pasteWatch = nil
         layoutRefresh?.cancel()
         let state = input.state
         let marked = state.marked
-        if displayed != marked {
-            if displayed.isEmpty {
+        if displayed != marked || range != nil {
+            if displayed.isEmpty && range == nil {
                 // A web editor can temporarily lose the insertion point when
                 // replacing its selection with the first marked character.
                 resetAnchor()
@@ -470,7 +667,7 @@ final class RetongueInputController: IMKInputController {
             }
             displayed = marked
             client.setMarkedText(marked, selectionRange: NSRange(location: marked.utf16.count, length: 0),
-                                 replacementRange: Self.notFoundRange)
+                                 replacementRange: range ?? Self.notFoundRange)
         }
         guard input.state.revision == state.revision else { return }
         if marked.isEmpty {
@@ -478,27 +675,25 @@ final class RetongueInputController: IMKInputController {
             panelController.hide(owner: self)
             return
         }
-        guard let anchor = captureCaretAnchor(client: client) else {
+        guard let anchor = captureCaretAnchor(client: client, trackPaste: !input.pair.direct) else {
             panelController.hide(owner: self)
             return
         }
         guard active, input.state.revision == state.revision else { return }
         showPanel(input, client: client, anchor: anchor)
-        guard state.phase == .choosing else { return }
-        // Give the host a layout pass after setMarkedText. Only refresh geometry:
-        // don't re-send text, replay a key or start another translation.
+        guard state.phase == .choosing || pasteAnchor != nil else { return }
+        // A host paste or a layout change can happen without another key.
         let revision = state.revision
         layoutRefresh = Task { [weak self] in
             var position = anchor
             var delay = 50
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
-                // Scrolling and window moves can happen without another key.
-                // Only the active candidate row needs to follow those changes.
                 delay = 300
                 guard let self, self.active, let input = self.input, input.state.revision == revision,
-                      let client = self.activeClient, self.panelController.isShowing(for: self) else { return }
+                      let client = self.activeClient, !self.reconcileHostPaste(waitForInsertion: true) else { return }
                 if IsSecureEventInputEnabled() { self.discard(); return }
+                if input.state.phase != .choosing { continue }
                 guard let next = self.captureCaretAnchor(client: client),
                       !Task.isCancelled, self.active, input.state.revision == revision,
                       self.panelController.isShowing(for: self) else { return }
@@ -530,13 +725,18 @@ final class RetongueInputController: IMKInputController {
                                notice: notice) { [weak self] code in
             guard let self, self.active, let client = self.activeClient, let input = self.input,
                   input.state.revision == revision, input.state.phase == .choosing,
-                  input.pair == self.service.direction else { return }
+                  input.pair == self.service.direction, !self.reconcileHostPaste() else { return }
             if IsSecureEventInputEnabled() || SettingsWindow.shared.isEditing { self.discard(); return }
             _ = self.dispatchKey(code, shift: false, input: input, client: client)
         }
     }
 
     private func resetAnchor() {
+        pasteAnchor = nil
+        pasteWatch?.cancel()
+        pasteWatch = nil
+        reportedMark = nil
+        hostCommit = nil
         layoutRefresh?.cancel()
         layoutRefresh = nil
         lastValidAnchor = nil
@@ -544,9 +744,22 @@ final class RetongueInputController: IMKInputController {
     }
 
     @discardableResult
-    private func captureCaretAnchor(client: any IMKTextInput) -> NSRect? {
+    private func captureCaretAnchor(client: any IMKTextInput, trackPaste: Bool = false) -> NSRect? {
         let screens = NSScreen.screens.map(\.frame)
         let marked = displayed.isEmpty ? Self.notFoundRange : client.markedRange()
+        if trackPaste {
+            if marked.length != displayed.utf16.count || marked.location == NSNotFound {
+                pasteAnchor = nil
+            } else if pasteAnchor == nil {
+                // Retry on the next render if the host hasn't published the new length yet.
+                pasteAnchor = HostPasteAnchor(marked: marked, documentLength: client.length())
+            } else {
+                // After an explicit replacement IMK may report the old caret as
+                // the mark's origin. Keep the verified document offset separate.
+                pasteAnchor = pasteAnchor?.replacingMark(length: marked.length)
+            }
+            reportedMark = marked
+        }
         lastValidAnchor = CaretGeometry.resolve(
             marked: marked, selected: client.selectedRange(), previous: lastValidAnchor,
             screens: screens, firstRect: { range in

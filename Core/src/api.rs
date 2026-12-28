@@ -332,14 +332,32 @@ fn contains_han(text: &str) -> bool {
     text.chars().any(is_han)
 }
 
-// Some providers pad the echoed source before a Markdown line break.
-// Strip only surplus spaces after a byte-for-byte copy, never typed spaces.
+// A provider may insert typesetting spaces at Han/Latin boundaries, or
+// Markdown padding before the newline. Match every typed character, including
+// the user's spaces. Never combine this recovery with a spelling correction.
+fn padded_echo(source: &str, echo: &str) -> bool {
+    let mut echoed = echo.chars().peekable();
+    let mut previous = None;
+    for current in source.chars() {
+        if echoed.peek() == Some(&' ')
+            && previous.is_some_and(|prev: char| {
+                (is_han(prev) && current.is_ascii_alphanumeric())
+                    || (prev.is_ascii_alphanumeric() && is_han(current))
+            })
+        {
+            while echoed.next_if_eq(&' ').is_some() {}
+        }
+        if echoed.next() != Some(current) {
+            return false;
+        }
+        previous = Some(current);
+    }
+    echoed.all(|c| c == ' ')
+}
+
 fn unpad_source<'a>(src: &Source, value: &'a str) -> std::borrow::Cow<'a, str> {
-    if let Some((padding, translation)) = value
-        .strip_prefix(&src.text)
-        .and_then(|s| s.split_once('\n'))
-    {
-        if !padding.is_empty() && padding.bytes().all(|b| b == b' ') {
+    if let Some((first, translation)) = value.split_once('\n') {
+        if first.len() > src.text.len() && padded_echo(&src.text, first) {
             return format!("{}\n{translation}", src.text).into();
         }
     }
@@ -771,6 +789,72 @@ mod tests {
             assert!(!valid_output(&source, &unpad_source(&source, invalid)));
         }
     }
+    #[test]
+    fn mixed_echo_restores_only_provider_added_boundary_spaces() {
+        let src = Source {
+            text: "选哪张图？用nova生成还是用SketchToMap画？".into(),
+            reading: "xuannazhangtu yong shengchenghaishiyong hua".into(),
+            scene: crate::language::Scene::Banter,
+            ..Default::default()
+        };
+        let reply = "Which picture? Generate it with nova or draw it with SketchToMap?";
+        let expected = format!("{}\n{reply}", src.text);
+        for echoed in [
+            "选哪张图？用 nova 生成还是用 SketchToMap 画？",
+            "选哪张图？用nova 生成还是用 SketchToMap画？  ",
+        ] {
+            let raw = format!("{echoed}\n{reply}");
+            let clean = unpad_source(&src, &raw);
+            assert!(valid_output(&src, &clean));
+            assert_eq!(clean, expected);
+        }
+        for echoed in [
+            "选哪张图？用 Nova 生成还是用 SketchToMap 画？",
+            "选哪张图？用 nova 生成还是用 Sketch ToMap 画？",
+            "选哪张图？用 nova 生成还是用 SketchToMap 画",
+            "选哪张图？用 nova 生成还是用 SketchToMap 涂？",
+            "选哪张图？用\tnova生成还是用SketchToMap画？",
+            "选 哪张图？用nova生成还是用SketchToMap画？",
+        ] {
+            let raw = format!("{echoed}\n{reply}");
+            assert!(!valid_output(&src, &unpad_source(&src, &raw)));
+        }
+    }
+
+    #[test]
+    fn mixed_echo_previews_and_final_preserve_typed_spaces() {
+        let src = Source {
+            text: "打开QA  2版".into(),
+            ..Default::default()
+        };
+        let mut stream = Stream::for_source(&src.text);
+        let mut previews = Vec::new();
+        let mut publish = |value: &str| {
+            let clean = unpad_source(&src, value);
+            assert!(valid_output(&src, &clean));
+            previews.push(clean.into_owned());
+        };
+        for delta in ["打开 ", "QA  2 版", "\r", "\nOpen", " QA 2"] {
+            let event = format!(
+                "data: {}\n\n",
+                json!({"choices":[{"delta":{"content":delta}}]})
+            );
+            for byte in event.as_bytes() {
+                stream.feed(&[*byte], &mut publish).unwrap();
+            }
+        }
+        stream.feed(b"data: [DONE]", &mut publish).unwrap();
+        let result = stream.finish(&mut publish).unwrap();
+        assert_eq!(previews, ["打开QA  2版\nOpen", "打开QA  2版\nOpen QA 2"]);
+        assert_eq!(unpad_source(&src, &result), previews[1]);
+        for raw in [
+            "打开 QA 2 版\nOpen QA 2",
+            "打开 QA  2 版\nLine 2: Open QA 2",
+        ] {
+            assert!(!valid_output(&src, &unpad_source(&src, raw)));
+        }
+    }
+
     #[test]
     fn polish_does_not_inherit_a_translation_target_or_allow_source_changes() {
         for scene in [

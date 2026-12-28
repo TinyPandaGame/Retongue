@@ -40,6 +40,19 @@ enum RuntimeCheck {
         guard mixed.state.phase == .paused, mixed.state.reading == "nihao ceshi",
               mixed.key(RimeKey.return) == .translate,
               mixed.finish(original: true) == "你好you测试" else { throw Failure.badCandidate }
+        for code in "wozaiyong".utf8 {
+            guard mixed.key(Int32(code)) == .render else { throw Failure.badCandidate }
+        }
+        guard InlinePaste.isSystemEdit(9, [.command]), InlinePaste.isSystemEdit(8, [.command]),
+              InlinePaste.matches(9, [.control, .option]),
+              !InlinePaste.matches(9, [.command, .shift]), !InlinePaste.matches(8, [.command]),
+              mixed.paste("TinyBox") else { throw Failure.badCandidate }
+        for code in "xiedaima ".utf8 {
+            guard mixed.key(Int32(code)) == .render else { throw Failure.badCandidate }
+        }
+        guard mixed.state.phase == .paused, mixed.state.reading == "wozaiyong xiedaima",
+              mixed.key(RimeKey.return) == .translate,
+              mixed.finish(original: true) == "我在用TinyBox写代码" else { throw Failure.badCandidate }
         let service = TranslationService()
         guard let session = service.session() else { throw Failure.missingRuntime }
         guard SettingsProvider(service: service) == .unconfigured,

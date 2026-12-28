@@ -1,14 +1,74 @@
 @preconcurrency import AppKit
 @preconcurrency import Carbon
 @preconcurrency import InputMethodKit
+import Darwin
+
+/// Launch Services and a directly invoked binary can race even when both
+/// are the same installed app. Acquire ownership before creating NSApp or
+/// registering an IMK connection. Closing the descriptor releases the lock
+/// even on an abnormal exit. Never unlink a file another launch may hold.
+final class InputServiceLease {
+    private let fd: Int32
+
+    init?(directory: URL) {
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        } catch { return nil }
+        let file = directory.appendingPathComponent(".input-service.lock")
+        let descriptor = open(file.path, O_CREAT | O_RDWR | O_EXLOCK | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        guard descriptor >= 0 else { return nil }
+        fd = descriptor
+    }
+
+    deinit { close(fd) }
+}
+
+/// Publish the IMK endpoint before waiting for any dictionary work. A retry
+/// must never create a second server after the first one has connected.
+@MainActor
+final class InputStartup {
+    private var work: Task<Void, Never>?
+
+    func start(retryDelay: Duration = .milliseconds(100),
+               connect: @escaping @MainActor () -> Bool,
+               prepare: @escaping @MainActor () async throws -> Void) {
+        guard work == nil else { return }
+        let listening = connect()
+        work = Task {
+            var delay = retryDelay
+            var connected = listening
+            while !Task.isCancelled {
+                if connected {
+                    do {
+                        try await prepare()
+                        return
+                    } catch is CancellationError { return }
+                    catch { /* Retry preparation without touching live clients. */ }
+                }
+                do { try await Task.sleep(for: delay) } catch { return }
+                delay = min(delay * 2, .seconds(8))
+                if !connected { connected = connect() }
+            }
+        }
+    }
+
+    deinit { work?.cancel() }
+}
 
 @MainActor
 final class RetongueApplicationDelegate: NSObject, NSApplicationDelegate {
     private var inputMethodServer: IMKServer?
+    private let startup = InputStartup()
+    private lazy var statusMenu = InputStatusMenu(service: .shared)
     private static var firstRun: FirstRun?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        statusMenu.start()
         Self.presentSetupIfNeeded()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        inputMethodServer = nil
     }
 
     static func presentSetupIfNeeded() {
@@ -24,22 +84,21 @@ final class RetongueApplicationDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
-        do {
-            if RetongueApplication.isInstalled {
-                let path = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-                    .appendingPathComponent("Retongue/config.json")
-                Self.firstRun = FirstRun(existingConfiguration: FileManager.default.fileExists(atPath: path.path))
-            }
-            try AppEnvironment.shared.start()
-            _ = TranslationService.shared
-        } catch {
-            fputs("Retongue 拼音引擎启动失败\n", stderr)
-        }
         let bundle = Bundle.main
-        let identifier = bundle.bundleIdentifier ?? "com.tinypanda.inputmethod.Retongue"
-        let connectionName = bundle.object(forInfoDictionaryKey: "InputMethodConnectionName") as? String
-            ?? "com.tinypanda.inputmethod.Retongue_Connection"
-        inputMethodServer = IMKServer(name: connectionName, bundleIdentifier: identifier)
+        guard let identifier = bundle.bundleIdentifier,
+              let name = bundle.object(forInfoDictionaryKey: "InputMethodConnectionName") as? String,
+              !name.isEmpty else { exit(1) }
+        startup.start(connect: { [weak self] in
+            guard let self else { return false }
+            self.inputMethodServer = IMKServer(name: name, bundleIdentifier: identifier)
+            return self.inputMethodServer != nil
+        }, prepare: {
+            try await AppEnvironment.shared.startForInput()
+        })
+        let path = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Retongue/config.json")
+        Self.firstRun = FirstRun(existingConfiguration: FileManager.default.fileExists(atPath: path.path))
+        _ = TranslationService.shared
     }
 }
 
@@ -97,15 +156,24 @@ enum RetongueApplication {
     }
 
     private static func hasSupportedInstallationPath(bundleIdentifier: String) -> Bool {
-        guard bundleIdentifier == "com.tinypanda.inputmethod.Retongue" else { return false }
+        bundleIdentifier == "com.tinypanda.inputmethod.Retongue"
+            && canServe(at: Bundle.main.bundleURL, home: FileManager.default.homeDirectoryForCurrentUser)
+    }
+
+    static func canServe(at bundle: URL, home: URL) -> Bool {
         let bundleName = "Retongue.app"
-        let currentPath = Bundle.main.bundleURL.standardizedFileURL.path
+        let currentPath = bundle.standardizedFileURL.path
         let systemPath = "/Library/Input Methods/\(bundleName)"
-        let userPath = FileManager.default.homeDirectoryForCurrentUser
+        let userPath = home
             .appendingPathComponent("Library/Input Methods", isDirectory: true)
             .appendingPathComponent(bundleName, isDirectory: true)
             .standardizedFileURL.path
         return currentPath == systemPath || currentPath == userPath
+    }
+
+    // Valid maintenance commands return before the GUI launch path.
+    static func canLaunchServer(arguments: [String]) -> Bool {
+        !arguments.contains { $0.hasPrefix("--") }
     }
 
     private static func isEnabledAndSelectable(
@@ -127,6 +195,13 @@ enum RetongueApplication {
     static var isInstalled: Bool {
         guard let ids = inputSourceIdentifiers() else { return false }
         return hasSupportedInstallationPath(bundleIdentifier: ids.bundle)
+    }
+
+    static var sourceSelected: Bool {
+        guard let ids = inputSourceIdentifiers(),
+              let source = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue() else { return false }
+        return stringProperty(source, key: kTISPropertyInputSourceID) == ids.source
+            && stringProperty(source, key: kTISPropertyBundleID) == ids.bundle
     }
 
     static var sourceEnabled: Bool {
@@ -290,10 +365,16 @@ enum RetongueApplication {
             return
         }
 
+        // Staging, backup and test copies share the signed bundle identifier.
+        // Never let one of them claim the installed application's IMK endpoint.
+        guard isInstalled, canLaunchServer(arguments: Array(CommandLine.arguments.dropFirst())) else { exit(1) }
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Retongue", isDirectory: true)
+        guard let lease = InputServiceLease(directory: support) else { return }
         let application = NSApplication.shared
         let applicationDelegate = RetongueApplicationDelegate()
         application.delegate = applicationDelegate
         application.setActivationPolicy(.accessory)
-        application.run()
+        withExtendedLifetime((lease, applicationDelegate)) { application.run() }
     }
 }

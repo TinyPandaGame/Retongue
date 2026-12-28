@@ -2,7 +2,7 @@
 
 # Retongue 使用指南
 
-[返回首页](../README.md) · [下载 0.0.3 通用安装包](https://github.com/TinyPandaGame/Retongue/releases/download/v0.0.3/Retongue-0.0.3-macOS-universal.dmg) · [下载使用说明 PDF](https://github.com/TinyPandaGame/Retongue/releases/download/v0.0.3/Retongue-0.0.3-Guide.pdf)
+[返回首页](../README.md) · [下载 0.0.4 通用安装包](https://github.com/TinyPandaGame/Retongue/releases/download/v0.0.4/Retongue-0.0.4-macOS-universal.dmg) · [下载使用说明 PDF](https://github.com/TinyPandaGame/Retongue/releases/download/v0.0.4/Retongue-0.0.4-Guide.pdf)
 
 Retongue 是适用于 Apple 芯片和 Intel Mac 的通用输入法，构建目标为 macOS 13 及以上。在当前输入框里打完整句，确认后再上屏。
 
@@ -20,21 +20,29 @@ Retongue 是适用于 Apple 芯片和 Intel Mac 的通用输入法，构建目�
 
 引导可以跳过，已有配置的用户升级后不会自动弹出。需要再次打开时，在输入法菜单中点「使用引导…」。
 
+想更快打开设置，可以在「Retongue 设置…」中开启「显示菜单栏 R 图标」。选用 Retongue 时，点菜单栏的 R 就能打开设置或切换翻译方向、场景和服务。
+
 ## 检查更新
 
-- **从 0.0.1 升级**　旧版没有检查更新入口。用 DMG 安装过的用户请[下载 0.0.3](https://github.com/TinyPandaGame/Retongue/releases/download/v0.0.3/Retongue-0.0.3-macOS-universal.dmg)，把正在输入的文字上屏，切换到其他输入法，再打开新 DMG，双击「安装 Retongue.pkg」。无需先卸载。重新切回 Retongue 后，可在「检查更新…」里核对当前版本。
+升级系统版时，先把当前句上屏，切换到 ABC 等其他输入法，并退出密码输入状态。打开新 DMG，双击「安装 Retongue.pkg」，无需先卸载。如果提示 Retongue 仍在使用，请确认已切换输入法后重试。
+
+- **从 0.0.1 升级**　旧版没有检查更新入口。用 DMG 安装过的用户请[下载 0.0.4](https://github.com/TinyPandaGame/Retongue/releases/download/v0.0.4/Retongue-0.0.4-macOS-universal.dmg)。重新切回 Retongue 后，可在「检查更新…」里核对当前版本。
 - **从 0.0.2 开始**　在输入法菜单或「Retongue 设置…」底部点「检查更新…」。如果有新版，可以查看更新说明，或点「下载通用版」下载 DMG。遇到网络错误可以重新检查，也可以直接[打开发布页](https://github.com/TinyPandaGame/Retongue/releases)。
 - **个人目录版**　如果之前[从源码安装](development.md)，请更新源码后按原方式安装，避免和 DMG 安装的系统版重复注册。
 
 仅在手动检查时查询 GitHub 的公开发布列表，包含正式版和预发布版。检查不会发送 API key、输入内容或译文，也不会自动下载或安装。
 
-如果想核对下载的文件，打开 [0.0.3 预发布页](https://github.com/TinyPandaGame/Retongue/releases/tag/v0.0.3)，将 DMG 和同名的 `.sha256` 校验文件放在同一文件夹，在该文件夹中打开终端并运行下面的命令。输出 `OK` 表示文件与发布包一致。
+如果想核对下载的文件，打开 [0.0.4 预发布页](https://github.com/TinyPandaGame/Retongue/releases/tag/v0.0.4)，将 DMG 和同名的 `.sha256` 校验文件放在同一文件夹，在该文件夹中打开终端并运行下面的命令。输出 `OK` 表示文件与发布包一致。
 
 ```sh
-shasum -a 256 -c Retongue-0.0.3-macOS-universal.dmg.sha256
+shasum -a 256 -c Retongue-0.0.4-macOS-universal.dmg.sha256
 ```
 
 ## 设置输入和输出语言
+
+选中 Retongue 后，菜单栏会显示独立的 **R** 图标。点击 R 可打开设置、交换方向、切换翻译场景和已保存的服务，也可以查看引导或检查更新。切换到其他输入法时图标自动隐藏。「Retongue 设置…」右上角的「显示菜单栏 R 图标」开关立即生效。关闭后仍可从系统输入法菜单打开设置。
+
+如果切换后只有某个应用无法选字，先在另一个应用的普通输入框里验证。若其他应用正常，保存工作后按 ⌘Q 完全退出受影响的应用，再打开它。仅关闭窗口可能保留原有进程。
 
 在输入法菜单中选择 Retongue，打开「Retongue 设置…」。输入和输出都可以选简体中文、繁体中文、英文或粤语。点中间的双箭头就能互换方向，点「保存设置」记住选择。输入法菜单也可以直接切换。
 
@@ -101,6 +109,18 @@ shasum -a 256 -c Retongue-0.0.3-macOS-universal.dmg.sha256
 
 拼音和英文的判断在本机完成，无需加装英文词库。选好英文后，后续中文选字和停顿都不会触发自动翻译。输入和输出选同一种语言时，选词后直接上屏。
 
+### 把复制的词粘进当前句
+
+先复制 `TinyBox`，打出「我在用」，按 **⌘V**，再打「写代码」。按回车翻译整句「我在用TinyBox写代码」，看到完整译文后再按回车上屏。
+
+想用复制的词开头，按 **⌃⌥V** 或选输入法菜单里的「粘贴到当前句」，再接着打字。还没开始组句时，**⌘V** 由当前应用正常处理。
+
+如果还在选字，Retongue 会先选中高亮候选。已有译文预览时，粘贴会回到原文并取消旧翻译。只要句里还留着粘贴的内容，停顿就不会自动翻译。按回车才会把整句交给当前翻译服务，按 Shift + 回车可直接上屏原文。
+
+输入和输出语言不同时，Retongue 只在你主动按下组句中的 **⌘V**、按 **⌃⌥V** 或选择「粘贴到当前句」时读取剪贴板。只接受单项、单行的纯文本，整句最多 280 个字符。文件、带保密标记的内容和超长文本不能并入当前句。
+
+有些应用会自行处理粘贴。如果按 **⌘V** 后留下了拼音，下次请先按空格选好字，再用 **⌃⌥V** 或「粘贴到当前句」。切换输入框或应用会结束组句。已经分开的文字可以选中后按 **⌃⌥T** 一起翻译。
+
 ### 纯中文输入
 
 选择「简 → 英」，输入 `nihao` 后按空格选字。光标处会显示“你好”。停顿 500 毫秒后开始翻译，光标旁会显示小转圈。首段译文出现时转圈消失，译文在原位置逐步展开。浮层显示原文，高亮 AI 纠正的字。
@@ -135,6 +155,8 @@ shasum -a 256 -c Retongue-0.0.3-macOS-universal.dmg.sha256
 | 看到完整译文后按回车 | 上屏译文 |
 | 空格 | 选中当前候选。纯中文选字后可催译或确认完整译文。混输时按回车翻译整句 |
 | Tab 或点选英文原词 | 保留英文拼写，继续打中文。没有英文候选时 Tab 交给当前应用 |
+| ⌘V | 组句时插入复制的词，写完按回车翻译整句。空闲时由应用正常粘贴 |
+| Control + Option + V | 粘贴到当前句，也可用复制的词开始新句子 |
 | Shift + 回车 | 上屏自己选的原文，出错时也可用 |
 | 译完后按 Esc 或退格 | 恢复原文，暂停自动翻译 |
 | 云端译完后按 ↓ 或 ↑ | 取另一种译法或回看已有译法 |

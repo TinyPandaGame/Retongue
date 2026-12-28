@@ -9,6 +9,7 @@ public struct InlineComposition {
         var text: String
         var reading: String
         var syllables: [String]
+        let pasted: Bool
     }
 
     private var segments: [Segment] = []
@@ -19,10 +20,12 @@ public struct InlineComposition {
     public private(set) var preedit = ""
     public private(set) var revision: UInt64 = 0
     public var original: String { segments.map(\.text).joined() }
+    public var hasPaste: Bool { segments.contains(where: \.pasted) }
     public var hasEnglish: Bool { segments.contains { $0.text.utf8.contains { (65...90).contains($0) || (97...122).contains($0) } } }
     public var reading: String { segments.map(\.reading).filter { !$0.isEmpty }.joined(separator: " ") }
     public var marked: String { translation ?? (original + preedit) }
-    public var full: Bool { original.unicodeScalars.count >= 280 }
+    private static let maximumLength = 280
+    public var full: Bool { original.unicodeScalars.count >= Self.maximumLength }
     public var limitReached: Bool { full || overflow }
 
     public init() {}
@@ -37,13 +40,19 @@ public struct InlineComposition {
     public mutating func compose(_ value: String) {
         invalidate()
         preedit = value
-        phase = value.isEmpty ? (segments.isEmpty ? .idle : .waiting) : .choosing
+        phase = value.isEmpty ? phaseAfterEditing : .choosing
+    }
+
+    // Pasted content is only sent after the user explicitly requests translation.
+    private var phaseAfterEditing: Phase {
+        if segments.isEmpty { return .idle }
+        return hasPaste ? .paused : .waiting
     }
 
     public mutating func select(_ text: String, reading: String, preedit: String = "") {
         compose("")
         guard !text.isEmpty else { return }
-        guard original.unicodeScalars.count + text.unicodeScalars.count <= 280 else {
+        guard original.unicodeScalars.count + text.unicodeScalars.count <= Self.maximumLength else {
             overflow = true
             phase = segments.isEmpty ? .idle : .paused
             return
@@ -52,8 +61,22 @@ public struct InlineComposition {
         // for translation, but keep boundaries for character-by-character undo.
         let parts = preedit.split(whereSeparator: { $0 == " " || $0 == "'" }).map(String.init)
         let aligned = parts.count == text.count && parts.joined() == reading.replacingOccurrences(of: "'", with: "")
-        segments.append(Segment(text: text, reading: reading, syllables: aligned ? parts : []))
-        phase = .waiting
+        segments.append(Segment(text: text, reading: reading, syllables: aligned ? parts : [], pasted: false))
+        phase = phaseAfterEditing
+    }
+
+    public mutating func paste(_ text: String) -> Bool {
+        let room = Self.maximumLength - original.unicodeScalars.count
+        guard preedit.isEmpty,
+              text.unicodeScalars.prefix(room + 1).count <= room,
+              text.contains(where: { !$0.isWhitespace }),
+              !text.unicodeScalars.contains(where: {
+                  $0.properties.generalCategory == .control || $0 == "\u{2028}" || $0 == "\u{2029}"
+              }) else { return false }
+        invalidate()
+        segments.append(Segment(text: text, reading: "", syllables: [], pasted: true))
+        phase = .paused
+        return true
     }
 
     public mutating func restore() {

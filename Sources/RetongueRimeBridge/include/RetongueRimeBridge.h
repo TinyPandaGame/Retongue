@@ -28,6 +28,7 @@ void lf_rime_session_clear(LFRimeSession *session);
 char *lf_rime_session_copy_input(LFRimeSession *session);
 char *lf_rime_session_take_commit(LFRimeSession *session);
 char *lf_rime_session_copy_preedit(LFRimeSession *session);
+char *lf_rime_session_copy_commit_preview(LFRimeSession *session);
 int lf_rime_session_candidate_count(LFRimeSession *session);
 int lf_rime_session_highlighted_candidate_index(LFRimeSession *session);
 char *lf_rime_session_copy_candidate(LFRimeSession *session, int index);

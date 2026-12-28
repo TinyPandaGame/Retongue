@@ -1,4 +1,5 @@
 import Foundation
+import os
 import RetongueRimeBridge
 
 public enum RimeKey {
@@ -65,12 +66,30 @@ public enum RimeEngineError: Error, LocalizedError {
     }
 }
 
-@MainActor
-public final class RimeRuntime {
-    private static var initialized = false
+/// An immutable readiness token. Only bootstrap may run off the main actor.
+/// No session can access librime before initialization and validation finish.
+public final class RimeRuntime: Sendable {
+    private static let startup = OSAllocatedUnfairLock(initialState: false)
 
-    public init(sharedDataDirectory: URL, userDataDirectory: URL, logDirectory: URL? = nil) throws {
-        guard !Self.initialized else { return }
+    public init(sharedDataDirectory: URL, userDataDirectory: URL, logDirectory: URL? = nil,
+                validate: @Sendable () throws -> Void = {}) throws {
+        try Self.startup.withLock { initialized in
+            guard !initialized else { return }
+            try Self.initialize(sharedDataDirectory, userDataDirectory, logDirectory)
+            do {
+                try validate()
+                initialized = true
+            } catch {
+                // Maintenance can return without generating all tables. No
+                // session exists yet, so the next attempt can safely redeploy.
+                lf_rime_finalize()
+                throw error
+            }
+        }
+    }
+
+    private static func initialize(_ sharedDataDirectory: URL, _ userDataDirectory: URL,
+                                   _ logDirectory: URL?) throws {
         try FileManager.default.createDirectory(
             at: userDataDirectory,
             withIntermediateDirectories: true
@@ -90,7 +109,6 @@ public final class RimeRuntime {
         guard success != 0 else {
             throw RimeEngineError.initializationFailed(Self.lastError)
         }
-        Self.initialized = true
     }
 
     public static var lastError: String {
@@ -107,8 +125,11 @@ public final class RimeEngine {
         guard let session = lf_rime_session_create() else {
             throw RimeEngineError.sessionCreationFailed(RimeRuntime.lastError)
         }
+        guard schema.withCString({ lf_rime_session_select_schema(session, $0) }) != 0 else {
+            lf_rime_session_destroy(session)
+            throw RimeEngineError.sessionCreationFailed("Unable to select the input schema")
+        }
         self.session = session
-        _ = schema.withCString { lf_rime_session_select_schema(session, $0) }
     }
 
     deinit {
@@ -135,6 +156,10 @@ public final class RimeEngine {
 
     public var rawInput: String {
         takeString(lf_rime_session_copy_input(session)) ?? ""
+    }
+
+    var commitPreview: String? {
+        takeString(lf_rime_session_copy_commit_preview(session))
     }
 
     public func selectSchema(_ schema: String) throws {

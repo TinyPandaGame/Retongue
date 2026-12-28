@@ -56,7 +56,7 @@ int lf_rime_initialize(
     traits.user_data_dir = user_data_dir;
     traits.distribution_name = "Retongue";
     traits.distribution_code_name = "retongue";
-    traits.distribution_version = "0.0.3";
+    traits.distribution_version = "0.0.4";
     traits.app_name = "rime.retongue";
     traits.min_log_level = 2;
     traits.log_dir = log_dir ? log_dir : "";
@@ -163,7 +163,7 @@ char *lf_rime_session_take_commit(LFRimeSession *session) {
     return text;
 }
 
-char *lf_rime_session_copy_preedit(LFRimeSession *session) {
+static char *copy_composition(LFRimeSession *session, int preview) {
     if (!session || !g_api) {
         return NULL;
     }
@@ -173,9 +173,17 @@ char *lf_rime_session_copy_preedit(LFRimeSession *session) {
     if (!g_api->get_context(session->identifier, &context)) {
         return NULL;
     }
-    char *text = copy_string(context.composition.preedit);
+    char *text = copy_string(preview ? context.commit_text_preview : context.composition.preedit);
     g_api->free_context(&context);
     return text;
+}
+
+char *lf_rime_session_copy_preedit(LFRimeSession *session) {
+    return copy_composition(session, 0);
+}
+
+char *lf_rime_session_copy_commit_preview(LFRimeSession *session) {
+    return copy_composition(session, 1);
 }
 
 int lf_rime_session_candidate_count(LFRimeSession *session) {

@@ -13,6 +13,17 @@ final class AppEnvironment {
 
     func start() throws {
         guard runtime == nil else { return }
+        runtime = try Self.prepareUserRuntime()
+    }
+
+    func startForInput() async throws {
+        guard runtime == nil else { return }
+        runtime = try await Task.detached(priority: .userInitiated) {
+            try Self.prepareUserRuntime()
+        }.value
+    }
+
+    private nonisolated static func prepareUserRuntime() throws -> RimeRuntime {
         let appSupport = try FileManager.default.url(
             for: .applicationSupportDirectory,
             in: .userDomainMask,
@@ -23,10 +34,10 @@ final class AppEnvironment {
             .appendingPathComponent("Retongue", isDirectory: true)
             .appendingPathComponent("Rime", isDirectory: true)
 
-        runtime = try Self.prepareRuntime(userData: userData)
+        return try prepareRuntime(userData: userData)
     }
 
-    static func prepareRuntime(userData: URL) throws -> RimeRuntime {
+    nonisolated static func prepareRuntime(userData: URL) throws -> RimeRuntime {
         guard let resources = Bundle.main.resourceURL else {
             throw EnvironmentError.missingBundleResources
         }
@@ -38,10 +49,15 @@ final class AppEnvironment {
         guard lock >= 0 else { throw EnvironmentError.dictionariesUnavailable }
         defer { close(lock) }
 
-        let engine = try RimeRuntime(
+        return try RimeRuntime(
             sharedDataDirectory: resources.appendingPathComponent("Rime", isDirectory: true),
             userDataDirectory: userData
-        )
+        ) {
+            try validateTables(in: userData)
+        }
+    }
+
+    private nonisolated static func validateTables(in userData: URL) throws {
         // The bridge waits for maintenance, but librime does not report its result.
         let build = userData.appendingPathComponent("build", isDirectory: true)
         for name in ["luna_pinyin.table", "luna_pinyin.reverse", "luna_pinyin.prism",
@@ -52,7 +68,6 @@ final class AppEnvironment {
             guard values.isRegularFile == true, values.isSymbolicLink != true, (values.fileSize ?? 0) > 0
             else { throw EnvironmentError.dictionariesUnavailable }
         }
-        return engine
     }
 
     func makeEngine() throws -> RimeEngine {

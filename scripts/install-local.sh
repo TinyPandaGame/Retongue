@@ -20,7 +20,16 @@ mkdir -p "$destination_dir"
 work=$(mktemp -d "$project_dir/.build/local-install.XXXXXX")
 ditto "$project_dir/.build/Retongue.app" "$work/Retongue.app"
 codesign --verify --deep --strict "$work/Retongue.app"
-pkill -u "$UID" -x RetongueIME >/dev/null 2>&1 || true
+lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+if [[ -x "$lsregister" ]]; then
+  "$lsregister" -u "$project_dir/.build/Retongue.app" >/dev/null 2>&1 || true
+fi
+xcrun swiftc "$project_dir/scripts/update-input-source.swift" -o "$work/handoff"
+resume=$("$work/handoff" prepare)
+restore_source() {
+  if [[ "$resume" == restore ]]; then "$work/handoff" restore; fi
+}
+trap restore_source EXIT
 if [[ -d "$destination_bundle" ]]; then
   mv "$destination_bundle" "$work/previous"
 fi
@@ -31,7 +40,6 @@ fi
 codesign --verify --deep --strict "$destination_bundle"
 binary="$destination_bundle/Contents/MacOS/RetongueIME"
 "$binary" --prepare-dictionaries
-lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 if [[ -x "$lsregister" ]]; then
   "$lsregister" -f "$destination_bundle"
 fi
@@ -43,4 +51,9 @@ fi
 sleep 1
 "$binary" --verify-input-source
 "$project_dir/scripts/check-installed-input-sources.swift" --user
+# Start through Launch Services so the independent menu can follow selection
+# even when the foreground client has stopped requesting IMK sessions.
+/usr/bin/open -g "$destination_bundle"
+restore_source
+trap - EXIT
 echo "已安装 $destination_bundle"

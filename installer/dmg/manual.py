@@ -173,7 +173,7 @@ class Guide:
         self.text(LEFT, 306, "纯中文输入 nihao，按空格选「你好」，停顿约半秒自动翻译。光标旁的小圆圈会在首段云端译文出现时消失。", 14, "Body", AMBER)
 
         self.text(LEFT, 345, "选字与确认", 19, "Heading", INK)
-        self.text(442, 345, "怎样保留英文原词？", 19, "Heading", INK)
+        self.text(442, 345, "输入或粘贴英文", 19, "Heading", INK)
         self.line((420, 328), (420, 554))
         for i, (keys, explanation) in enumerate([
             (("↑", "↓"), "移动高亮，按空格或候选序号选字。"),
@@ -193,15 +193,15 @@ class Guide:
         self.text(LEFT, 532, "纯中文选字后，按空格可立即翻译，译完再按可上屏。", 13, "Body", MUTED)
         self.text(LEFT, 553, "纯英文输入时空格分词。切换应用会确认光标处的文字。", 13, "Body", MUTED)
 
-        self.lines(442, 375, "遇到自定义词，或英文和拼音写法相同时，",
-                   "先按空格选好中文，再输入英文。从第一个字母起，",
-                   "候选栏末尾就会显示 Tab 和英文原词。")
-        self.key(442, 454, "Tab")
-        self.text(493, 454, "按 Tab 或用鼠标点选原词，再接着打拼音。", 13)
-        self.lines(442, 484, "输入 you，按空格选「有」，按 Tab 选英文 you。",
-                   "中文候选高亮时，也可以按 0 保留英文。")
-        self.text(442, 532, "选好英文后，停顿不会自动翻译。写完再按回车。", 13, "Heading", AMBER)
-        self.text(442, 553, "简体和繁体用拼音，粤语用粤拼。可在输入法菜单选语言。", 13, "Body", MUTED)
+        self.key(442, 377, "Tab")
+        self.text(493, 377, "保留英文原词，再接着打拼音。", 13)
+        self.lines(442, 404, "输入 you，按空格选「有」，按 Tab 选英文 you。",
+                   "也可以点候选栏末尾的英文原词。")
+        self.text(442, 457, "提前复制 GitHub，打出「我在用」后按 ⌘V。", 14, "Heading", AMBER)
+        self.lines(442, 481, "接着打「写代码」，按回车翻译整句。",
+                   "还没开始组句时，⌘V 由当前应用正常处理。")
+        self.text(442, 532, "想用粘贴的词开头？按 Control + Option + V，", 13, "Heading", AMBER)
+        self.text(442, 553, "或在输入法菜单点「粘贴到当前句」，写完按回车。", 13, "Body", MUTED)
 
         self.line((LEFT, 570), (RIGHT, 570))
         self.text(LEFT, 595, "选区操作", 14, "Heading", AMBER)

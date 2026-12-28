@@ -15,7 +15,7 @@ These rules apply to the whole repository.
 ## Lifecycle invariants
 
 - The app owns the global librime runtime; each `IMKInputController` owns one librime session.
-- Never consume Command-key shortcuts intended for the host application.
+- Leave Command shortcuts to the host. During active translation composition only, handle plain Command-V when a valid single-line paste can be inserted into the current sentence. Idle Command-V belongs to the host. Read the clipboard only on explicit paste actions.
 - A stale translation revision must never update the panel or insert text.
 - `deactivateServer` must leave no marked text or visible panel behind.
 - Keep all librime-owned allocation/free pairs inside the C bridge.
@@ -23,7 +23,7 @@ These rules apply to the whole repository.
 
 ## Development
 
-- Keep the Retongue product version at 0.0.1 for all internal changes and builds until the owner explicitly requests a new version.
+- Keep the Retongue product version at 0.0.4 for all internal changes and builds until the owner explicitly requests a new version.
 - Add a failing focused test/check before changing state-machine behavior.
 - Run both `retongue-core-checks` and `retongue-rime-checks` after input changes.
 - Build only the Chinese Retongue input method. Do not package the English input method or Apple Translation setup utility.

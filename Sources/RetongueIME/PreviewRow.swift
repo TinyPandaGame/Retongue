@@ -122,7 +122,7 @@ struct PreviewRow {
                 let error = NSMutableAttributedString(attributedString: Self.label(reason, color: colors.error))
                 error.append(Self.label("   ⇧↩ 上屏原文", size: 13, color: colors.secondary))
                 message = error
-            case .paused where !state.limitReached && pair.source != .english && state.hasEnglish:
+            case .paused where !state.limitReached && (state.hasPaste || (pair.source != .english && state.hasEnglish)):
                 message = Self.label("回车翻译整句 · ⇧↩ 保留原文", size: 13, color: colors.secondary)
             case .translated, .translating:
                 if let corrected = state.corrected {

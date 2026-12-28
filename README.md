@@ -7,8 +7,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/TinyPandaGame/Retongue/releases/download/v0.0.3/Retongue-0.0.3-macOS-universal.dmg"><strong>下载 DMG</strong></a>
-  &nbsp; · &nbsp; <a href="https://github.com/TinyPandaGame/Retongue/releases/tag/v0.0.3">0.0.3 预发布</a>
+  <a href="https://github.com/TinyPandaGame/Retongue/releases/download/v0.0.4/Retongue-0.0.4-macOS-universal.dmg"><strong>下载 DMG</strong></a>
+  &nbsp; · &nbsp; <a href="https://github.com/TinyPandaGame/Retongue/releases/tag/v0.0.4">0.0.4 预发布</a>
   &nbsp; · &nbsp; <a href="docs/guide.md">使用指南</a>
 </p>
 
@@ -46,6 +46,8 @@
 | `woyong` <kbd>空格</kbd> `Retongue` <kbd>Tab</kbd> `xueyingyu` | 我用Retongue学英语 | I’m using Retongue to learn English. |
 
 选完英文，停下来想一想也没关系。**按回车翻译整句，等译文完整显示后再按回车上屏。** 想保留自己打的原文，按 <kbd>Shift</kbd> + <kbd>回车</kbd>。
+
+组句时按 <kbd>⌘V</kbd> 插入复制的词，接着打字，按回车翻译整句。想用粘贴的词开头，按 <kbd>⌃⌥V</kbd>。[粘贴用法](docs/guide.md#把复制的词粘进当前句)
 
 ## 已经写好的文字也能改
 
@@ -89,7 +91,7 @@
 
 ## 第一次使用
 
-1. 打开 [DMG 安装包](https://github.com/TinyPandaGame/Retongue/releases/download/v0.0.3/Retongue-0.0.3-macOS-universal.dmg)，双击「安装 Retongue.pkg」。使用说明和卸载工具也在里面。
+1. 打开 [DMG 安装包](https://github.com/TinyPandaGame/Retongue/releases/download/v0.0.4/Retongue-0.0.4-macOS-universal.dmg)，双击「安装 Retongue.pkg」。使用说明和卸载工具也在里面。
 2. 在菜单栏的输入法菜单中选择 **Retongue**。如果找不到，打开「系统设置 → 键盘 → 文字输入 → 编辑」，点 ＋ 添加。
 3. 在引导中选择「简体中文 → 英文」并配置翻译服务。打开备忘录，试着用拼音打「我晚点到」，选完字稍停一下，就能看到开头演示的效果。
 
@@ -99,7 +101,7 @@
 
 <p align="center">
   <a href="docs/guide.md#试打与快捷键">快捷键</a>
-  &nbsp; · &nbsp; <a href="https://github.com/TinyPandaGame/Retongue/releases/download/v0.0.3/Retongue-0.0.3-Guide.pdf">下载使用说明 PDF</a>
+  &nbsp; · &nbsp; <a href="https://github.com/TinyPandaGame/Retongue/releases/download/v0.0.4/Retongue-0.0.4-Guide.pdf">下载使用说明 PDF</a>
   &nbsp; · &nbsp; <a href="docs/guide.md#卸载系统版">卸载</a>
   &nbsp; · &nbsp; <a href="https://github.com/TinyPandaGame/Retongue/issues">反馈问题</a>
   <br>

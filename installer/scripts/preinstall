@@ -2,12 +2,40 @@
 
 set -u
 
-# InputMethodKit keeps the active input source process alive. Stop the old
-# binaries before Installer replaces their bundles so the next activation
-# always loads one coherent version.
+# A killed IMK connection can leave existing client processes unable to
+# reconnect. Ask only the console user's inactive system copy to quit.
 if [[ "${3:-/}" == / && -d "/Library/Input Methods/Retongue.app" ]]; then
-  /usr/bin/pkill -f '^/Library/Input Methods/Retongue[.]app/Contents/MacOS/RetongueIME( |$)' \
-    >/dev/null 2>&1 || true
+  executable='^/Library/Input Methods/Retongue[.]app/Contents/MacOS/RetongueIME( |$)'
+  /usr/bin/pgrep -f "$executable" >/dev/null 2>&1 || exit 0
+  console_user=$(/usr/bin/stat -f '%Su' /dev/console) || exit 1
+  case "$console_user" in ''|root|loginwindow|_mbsetupuser) exit 1 ;; esac
+  console_uid=$(/usr/bin/id -u "$console_user") || exit 1
+  if ! /bin/launchctl asuser "$console_uid" /usr/bin/sudo -H -u "$console_user" -- \
+      /usr/bin/osascript -l JavaScript <<'JXA'
+ObjC.import('AppKit')
+ObjC.import('Carbon')
+const id = 'com.tinypanda.inputmethod.Retongue'
+const apps = $.NSRunningApplication.runningApplicationsWithBundleIdentifier(id)
+const source = $.TISCopyCurrentKeyboardInputSource()
+const current = ObjC.unwrap(ObjC.castRefToObject($.TISGetInputSourceProperty(source, $.kTISPropertyInputSourceID)))
+if (!current || current === id || $.IsSecureEventInputEnabled()) throw Error('Input source is in use')
+if (Number(apps.count) === 1) {
+    const app = apps.objectAtIndex(0)
+    if (ObjC.unwrap(app.bundleURL.path) === '/Library/Input Methods/Retongue.app' && !app.terminate) {
+        throw Error('Retongue declined termination')
+    }
+}
+JXA
+  then
+    echo "请先切换到其他输入法并结束安全输入，再更新 Retongue。" >&2
+    exit 1
+  fi
+  for attempt in {1..60}; do
+    /usr/bin/pgrep -f "$executable" >/dev/null 2>&1 || exit 0
+    /bin/sleep 0.05
+  done
+  echo "Retongue 仍在使用，已停止替换输入法。" >&2
+  exit 1
 fi
 
 exit 0
