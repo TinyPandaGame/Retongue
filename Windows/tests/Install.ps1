@@ -29,10 +29,11 @@ try {
     foreach ($arch in 'x64','x86') {
         & ".\$arch\Host.exe"
         if ($LASTEXITCODE) { $failed += $arch; continue }
-        & "$PSScriptRoot\Restart.ps1" $arch
+        try { & "$PSScriptRoot\Restart.ps1" $arch } catch { Write-Host "W0FAIL restart $_"; $failed += $arch }
     }
     if ($failed) { throw "W0FAIL host $failed" }
 } finally {
+    tasklist /m RetongueTSF.dll
     Invoke-Setup '.\x64\TestSetup.exe' '/uninstall /silent' 0
     Confirm-Clean
     Write-Host 'W0PASS uninstall'

@@ -51,7 +51,7 @@ int main(int argc,char**) {
     HR(languages->GetCurrentLanguage(&lang));
     const auto previous=lang;
     if (lang!=language) {
-        LoadKeyboardLayoutW(L"00000804",KLF_ACTIVATE);
+        LoadKeyboardLayoutW(L"00000804",0);
         HRESULT changed=languages->ChangeCurrentLanguage(language);
         HR(languages->GetCurrentLanguage(&lang));
         printf("W0 language %04x change %08lx\n",lang,changed);
@@ -80,6 +80,8 @@ int main(int argc,char**) {
     pw.focus(mgr.Get());
     auto signal=CreateEventW(nullptr,TRUE,FALSE,L"Local\\Retongue.W0.CI.Request");
     CHECK(signal && ResetEvent(signal));
+    press(pw,'A',FALSE);
+    SetWindowLongPtrW(pw.store->hwnd,GWL_STYLE,GetWindowLongPtrW(pw.store->hwnd,GWL_STYLE)&~ES_PASSWORD);
     press(pw,'A',FALSE);
     CHECK(pw.store->text.empty() && WaitForSingleObject(signal,100)==WAIT_TIMEOUT);
     a.focus(mgr.Get());

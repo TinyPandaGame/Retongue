@@ -80,7 +80,7 @@ bool safe(ITfContext* ctx,TfEditCookie ec) {
     if (FAILED(ctx->GetAppProperty(GUID_PROP_INPUTSCOPE,&property)) || !property) return false;
     VARIANT value{};
     HRESULT hr=property->GetValue(ec,range.Get(),&value);
-    bool allow=value.vt==VT_EMPTY && (SUCCEEDED(hr) || (hr==E_FAIL && nativeEdit));
+    bool allow=value.vt==VT_EMPTY && SUCCEEDED(hr);
     if (SUCCEEDED(hr) && value.vt==VT_UNKNOWN && value.punkVal) {
         ComPtr<ITfInputScope> scope;
         if (SUCCEEDED(value.punkVal->QueryInterface(IID_PPV_ARGS(&scope)))) {
