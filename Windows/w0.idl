@@ -1,6 +1,6 @@
 [
  uuid(b73612b2-ee2d-40cc-ba1a-20bac3d9f382),
- version(1.0), explicit_handle, pointer_default(unique)
+ version(1.0), pointer_default(unique)
 ]
 interface RetongueLocal {
     typedef struct {

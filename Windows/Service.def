@@ -1,0 +1,4 @@
+LIBRARY RetongueTSF
+EXPORTS
+    DllGetClassObject PRIVATE
+    DllCanUnloadNow PRIVATE

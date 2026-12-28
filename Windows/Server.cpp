@@ -26,7 +26,7 @@ bool authorized(HANDLE binding) {
     return ok;
 }
 }
-extern "C" ULONG W0Exchange(handle_t binding, ULONG version, hyper a, hyper b,
+extern "C" ULONG W0Exchange(handle_t binding, ULONG version, LONGLONG a, LONGLONG b,
                              ULONG serial, ULONG key, ULONG count, W0Reply* reply) try {
     *reply={};
     RPC_CALL_ATTRIBUTES_V2_W attrs{};
