@@ -110,6 +110,23 @@ $clsid = '{732AAE7A-D2F6-42A7-A2B5-363DDF2A0E58}'
 $keys = @("HKLM:\SOFTWARE\Classes\CLSID\$clsid","HKLM:\SOFTWARE\Classes\WOW6432Node\CLSID\$clsid",
           "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\RetongueW0")
 $task = 'Retongue-W0-' + [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+# A successful setup queues the task. Wait for the actual tray message loop,
+# including its process identity, before testing an immediate uninstall.
+function Confirm-TrayReady {
+    for ($i=0; $i -lt 150; ++$i) {
+        Start-Sleep -Milliseconds 100
+        $tray = [SettingsTest]::FindWindow('Retongue.Tray.004','Retongue')
+        if (!$tray.ToInt64()) { continue }
+        [uint32]$ownerId = 0
+        [void][SettingsTest]::GetWindowThreadProcessId($tray,[ref]$ownerId)
+        $app = Get-Process -Id $ownerId -ErrorAction SilentlyContinue
+        if ($app.Path -eq "$folder\Retongue.exe" -and $app.WaitForInputIdle(5000)) {
+            Write-Host 'W0PASS installed tray process ready'
+            return
+        }
+    }
+    throw 'W0FAIL installed tray process not ready'
+}
 function Invoke-Setup($exe, $arguments, $expected) {
     $status = (Start-Process $exe -ArgumentList $arguments -Wait -PassThru).ExitCode
     if ($status -ne $expected -and (Test-Path $folder)) {
@@ -139,6 +156,7 @@ Remove-Item $folder
 Confirm-Clean
 Invoke-Setup '.\x64\TestSetup.exe' '/silent' 0
 Confirm-Link
+Confirm-TrayReady
 Invoke-Setup '.\x64\TestSetup.exe' '/uninstall /silent' 0
 Confirm-Clean
 Write-Host 'W0PASS foreign folder protected and fresh install/uninstall'
@@ -154,6 +172,25 @@ Invoke-Setup '.\x64\SettingsTest.exe' 'verify' 0
 Invoke-Setup '.\x64\TestSetup.exe' '/silent' 0
 Confirm-Link
 Invoke-Setup '.\x64\SettingsTest.exe' 'verify' 0
+Confirm-TrayReady
+# Check what the user would see on reopening the upgraded app. Never read the key.
+$shortcut = [Diagnostics.ProcessStartInfo]::new($link)
+$shortcut.UseShellExecute = $true
+[void][Diagnostics.Process]::Start($shortcut)
+for ($i=0; $i -lt 100; ++$i) {
+    Start-Sleep -Milliseconds 100
+    $dialog = [SettingsTest]::FindWindow('#32770','Retongue 设置')
+    if ([SettingsTest]::IsWindowVisible($dialog)) { break }
+}
+if (![SettingsTest]::IsWindowVisible($dialog) -or
+    [SettingsTest]::SendMessageW([SettingsTest]::GetDlgItem($dialog,206),0x147,0,0).ToInt64() -ne 2 -or
+    [SettingsTest]::SendMessageW([SettingsTest]::GetDlgItem($dialog,215),0xF0,0,0).ToInt64() -ne 1 -or
+    ![SettingsTest]::SendMessageW([SettingsTest]::GetDlgItem($dialog,210),0xd2,0,0).ToInt64()) {
+    throw 'W0FAIL upgraded dialog provider, scene or password mask'
+}
+[void][SettingsTest]::PostMessageW($dialog,0x10,0,0)
+for ($i=0; $i -lt 50 -and [SettingsTest]::IsWindowVisible($dialog); ++$i) { Start-Sleep -Milliseconds 100 }
+if ([SettingsTest]::IsWindowVisible($dialog)) { throw 'W0FAIL upgraded dialog close' }
 Invoke-Setup '.\x64\TestSetup.exe' '/uninstall /silent' 0
 Confirm-Clean
 Write-Host 'W0PASS rollback and upgrade from 1ec7628 with credential and style'
