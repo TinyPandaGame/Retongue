@@ -25,7 +25,7 @@ if "%mode%"=="check" (
   %cpp% /c ..\..\Service.cpp ..\..\tests\Protocol.cpp ..\..\tests\Host.cpp || exit /b 1
   if "%1"=="x64" (
     rc /nologo /fo Settings.res ..\..\Settings.rc || exit /b 1
-    %cpp% /DRIME_IMPORTS /c ..\..\Server.cpp ..\..\Setup.cpp ..\..\Pack.cpp ..\..\tests\Dictionary.cpp || exit /b 1
+    %cpp% /DRIME_IMPORTS /c ..\..\Server.cpp ..\..\Setup.cpp ..\..\Pack.cpp ..\..\tests\Dictionary.cpp ..\..\tests\Brand.cpp ..\..\tests\Settings.cpp || exit /b 1
   )
   popd
   exit /b 0

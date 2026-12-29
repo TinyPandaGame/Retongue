@@ -28,7 +28,7 @@ struct View {
     bool editor=false,custom=false,contrast=false;
     int dpi=0,statusLeft=0;
     Palette colors;
-    HFONT body{},title{},logo{},small{},symbols{};
+    HFONT body{},title{},logo{},captionFont{},symbols{};
     HICON mark{};
     int px(int n) const {return MulDiv(n,dpi,96);}
     RECT rect(int x,int y,int width,int height) const {
@@ -39,7 +39,7 @@ struct View {
                            OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,family);
     }
     void release() {
-        for(auto f:{body,title,logo,small,symbols})if(f)DeleteObject(f);
+        for(auto f:{body,title,logo,captionFont,symbols})if(f)DeleteObject(f);
         if(mark)DestroyIcon(mark);
     }
     ~View(){release();}
@@ -53,7 +53,7 @@ inline void status(HWND w) {
         int len=GetDlgItemTextW(w,220,text,80);
         SIZE extent{};
         HDC dc=GetDC(w);
-        auto old=SelectObject(dc,v->small);
+        auto old=SelectObject(dc,v->captionFont);
         GetTextExtentPoint32W(dc,text,len,&extent);
         SelectObject(dc,old);
         ReleaseDC(w,dc);
@@ -76,7 +76,7 @@ inline void layout(HWND w,int dpi,bool contrast,const RECT* suggested=nullptr) {
         v.dpi=dpi;
         v.release();
         v.body=v.font(14);v.title=v.font(15,FW_SEMIBOLD);v.logo=v.font(20,FW_SEMIBOLD);
-        v.small=v.font(12);v.symbols=v.font(17,FW_NORMAL,L"Segoe MDL2 Assets");
+        v.captionFont=v.font(12);v.symbols=v.font(17,FW_NORMAL,L"Segoe MDL2 Assets");
         v.mark=brand::icon(v.px(36));
         brand::windowIcons(w,dpi);
     }
@@ -113,31 +113,31 @@ inline void layout(HWND w,int dpi,bool contrast,const RECT* suggested=nullptr) {
         SendMessageW(child,CB_SETITEMHEIGHT,static_cast<WPARAM>(-1),item+v.px(34)-(r.bottom-r.top));
     };
     if(v.editor) {
-        place(304,36,28,276,24,v.title);place(303,322,31,122,20,v.small);
-        place(305,36,58,408,20,v.small);place(301,46,96,390,132);
-        place(306,36,246,408,20,v.small);place(307,36,268,408,20,v.small);
+        place(304,36,28,276,24,v.title);place(303,322,31,122,20,v.captionFont);
+        place(305,36,58,408,20,v.captionFont);place(301,46,96,390,132);
+        place(306,36,246,408,20,v.captionFont);place(307,36,268,408,20,v.captionFont);
         place(302,20,306,110,34);place(IDCANCEL,266,306,86,34);place(IDOK,362,306,98,34);
     } else {
-        place(219,68,16,162,32,v.logo);place(220,265,22,315,22,v.small);status(w);
+        place(219,68,16,162,32,v.logo);place(220,265,22,315,22,v.captionFont);status(w);
         place(221,36,82,76,24,v.title);
         combo(201,112,76,200);place(203,319,76,38,34);combo(202,364,76,200);
         place(222,36,150,220,24,v.title);place(212,456,144,108,34);
         int x=36;
         for(int id:{204,213,214,215}) {place(id,x,180,126,36);x+=134;}
-        place(224,36,226,528,20,v.small);
+        place(224,36,226,528,20,v.captionFont);
         place(225,36,284,300,24,v.title);place(226,36,319,76,22);
         combo(206,112,312,v.custom?302:452);combo(207,424,312,140);
         ShowWindow(GetDlgItem(w,207),v.custom?SW_SHOWNA:SW_HIDE);
         auto address=GetDlgItem(w,208);
         SetWindowLongPtrW(address,GWL_STYLE,(GetWindowLongPtrW(address,GWL_STYLE)&~WS_TABSTOP)|(v.custom?WS_TABSTOP:0));
         if(v.custom)place(208,122,363,432,21);
-        else place(208,112,351,452,19,v.small);
+        else place(208,112,351,452,19,v.captionFont);
         place(227,36,385+extra,76,22);combo(209,112,378+extra,302);
         place(205,424,378+extra,140,34);
         place(228,36,429+extra,76,22);place(210,122,429+extra,388,21);
         place(211,530,422+extra,34,34);
-        place(229,62,474+extra,502,19,v.small);place(230,62,493+extra,502,19,v.small);
-        place(231,20,541+extra,316,22,v.small);
+        place(229,62,474+extra,502,19,v.captionFont);place(230,62,493+extra,502,19,v.captionFont);
+        place(231,20,541+extra,316,22,v.captionFont);
         place(IDCANCEL,368,534+extra,86,34);place(IDOK,464,534+extra,116,34);
     }
     RedrawWindow(w,nullptr,nullptr,RDW_ERASE|RDW_INVALIDATE|RDW_ALLCHILDREN);
@@ -285,10 +285,10 @@ inline INT_PTR style(HWND w,UINT msg,WPARAM wp,LPARAM lp,bool editor) {
         auto dc=reinterpret_cast<HDC>(wp);
         auto id=GetDlgCtrlID(reinterpret_cast<HWND>(lp));
         auto& c=v->colors;
-        bool small=id==224 || id==229 || id==230 || id==231 || id==220 ||
+        bool secondary=id==224 || id==229 || id==230 || id==231 || id==220 ||
                    (id==208 && !v->custom) || (id>=303 && id!=304);
         auto bg=(id==219 || id==220 || id==231)?c.canvas:c.paper;
-        SetTextColor(dc,small?c.muted:c.ink);
+        SetTextColor(dc,secondary?c.muted:c.ink);
         SetBkColor(dc,bg);SetDCBrushColor(dc,bg);
         return reinterpret_cast<INT_PTR>(GetStockObject(DC_BRUSH));
     }

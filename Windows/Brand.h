@@ -1,6 +1,7 @@
 #pragma once
 #define IDI_RETONGUE 101
 #ifndef RC_INVOKED
+#include <initializer_list>
 namespace brand {
 inline HICON icon(int size) {
     return static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDI_RETONGUE),
