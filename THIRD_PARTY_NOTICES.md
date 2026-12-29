@@ -98,3 +98,14 @@ The COM factory in Windows/Service.cpp adapts windows/dllmain.cpp from
 [madeye/ds-input](https://github.com/madeye/ds-input/tree/8467a16b401f0ce679fe081602208f8247debca7/windows).
 Copyright (c) 2026 Max Lv. [MIT license](Windows/LICENSE.ds-input.txt).
 The Windows installer includes the license. No upstream IME identifiers or engine are used.
+
+## Windows input engine and data
+
+The Windows package builds librime 1.17.0 from its BSD-3-Clause source
+archive with the corresponding MSVC dependencies and Boost 1.89.0 headers.
+No Lua, Octagram or Predict plugins are packaged. See Windows/prepare.ps1
+for archive hashes. The installer keeps the dictionary sources separate
+and generates local indexes during installation. The Windows installation
+contains the above notices under licenses, including Rust-LICENSES.txt,
+the Unicode notices, core.txt, Rime author and license files, and
+cantonese.txt. LICENSE.ds-input.txt accompanies the TSF libraries.

@@ -27,7 +27,7 @@ try {
     Write-Host 'W0PASS install x64 + x86 and launch'
     $failed = @()
     foreach ($arch in 'x64','x86') {
-        foreach ($mode in 'native','reject','missing') {
+        foreach ($mode in 'native','reject','missing','mixed-ci') {
             Write-Host "W0 test $arch $mode"
             & ".\$arch\Host.exe" $mode
             if ($LASTEXITCODE) { $failed += "$arch-$mode" }

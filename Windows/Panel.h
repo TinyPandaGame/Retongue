@@ -30,7 +30,7 @@ class Panel {
             for(unsigned i=0;i<p.count;++i){
                 int left=i?p.hits[i-1].edge:p.pad;
                 RECT part{left,0,p.hits[i].edge,r.bottom};
-                bool highlight=p.hits[i].action==static_cast<ULONG>('1')+p.selected;
+                bool highlight=p.hits[i].action && i==p.selected && p.hits[i].action!=VK_RETURN;
                 if(highlight){
                     auto gold=CreateSolidBrush(RGB(250,198,99));
                     RECT bg{left-p.pad/2,4,part.right-p.pad/2,r.bottom-4};
@@ -60,6 +60,7 @@ public:
     void close(){
         if(window){
             KillTimer(window,1);
+            RemovePropW(window,L"Retongue.Candidates");
             RemoveWindowSubclass(window,onMessage,1);
             DestroyWindow(window);window=nullptr;
         }
@@ -73,6 +74,7 @@ public:
             window=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE|WS_EX_TOPMOST,L"STATIC",L"",
                 WS_POPUP|WS_BORDER|SS_NOTIFY,0,0,1,1,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
             if(!window || !SetWindowSubclass(window,onMessage,1,reinterpret_cast<DWORD_PTR>(this))){close();return;}
+            SetPropW(window,L"Retongue.Candidates",reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(1)));
             UINT dpi=host?GetDpiForWindow(host):96;
             if(!dpi)dpi=96;
             pad=MulDiv(10,static_cast<int>(dpi),96);

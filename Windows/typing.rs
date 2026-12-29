@@ -1,3 +1,4 @@
+mod mixed;
 #[cfg(test)]
 #[path = "tests/typing.rs"]
 mod tests;
@@ -17,6 +18,7 @@ const LIMIT: usize = 280;
 #[derive(Default)]
 struct Line {
     english: bool,
+    cantonese: bool,
     source: String,
     raw: String,
     readings: Vec<String>,
@@ -40,6 +42,12 @@ impl Line {
         let chosen = index.and_then(|n| self.choices.get(n));
         if chosen.is_some() {
             self.readings.push(self.raw.clone());
+        }
+        if chosen.is_none() && !self.raw.is_empty() {
+            if self.source.ends_with(|c: char| c.is_ascii_alphabetic()) {
+                self.source.push(' ');
+            }
+            self.pasted = true;
         }
         self.source.push_str(chosen.unwrap_or(&self.raw));
         self.raw.clear();
@@ -78,7 +86,7 @@ impl Line {
                 };
             }
             UP | DOWN => {
-                let count = self.choices.len();
+                let count = self.choices.len() + 1;
                 if count > 0 {
                     self.highlight =
                         (self.highlight + if key == DOWN { 1 } else { count - 1 }) % count;
@@ -99,6 +107,7 @@ impl Line {
                     }
                 }
             }
+            48 if !self.raw.is_empty() && self.highlight < self.choices.len() => self.choose(None),
             9 | 13 | ORIGINAL => self.choose(None),
             32 if !self.raw.is_empty() => self.choose(Some(self.highlight)),
             49..=53 if !self.raw.is_empty() => {
@@ -119,6 +128,23 @@ impl Line {
                     && (ch.is_ascii_alphabetic() || (ch == '\'' && !self.raw.is_empty()))
                 {
                     self.raw.push(ch);
+                    if !self.cantonese {
+                        if let Some((i, start)) = mixed::split(&self.raw) {
+                            let next = self.raw.split_off(i);
+                            if start {
+                                self.choices = query(&self.raw.to_ascii_lowercase(), 0);
+                                if self.choices.is_empty() {
+                                    self.raw.push_str(&next);
+                                } else {
+                                    self.choose(Some(0));
+                                    self.raw = next;
+                                }
+                            } else {
+                                self.choose(None);
+                                self.raw = next;
+                            }
+                        }
+                    }
                     self.highlight = 0;
                     self.page = 0;
                     self.choices = if self.raw.len() <= 64 {
@@ -126,6 +152,9 @@ impl Line {
                     } else {
                         vec![]
                     };
+                    if mixed::known(&self.raw) {
+                        self.highlight = self.choices.len();
+                    }
                 } else {
                     self.choose(Some(self.highlight));
                     self.source.push(if self.english {
@@ -208,6 +237,7 @@ struct Editor {
     scene: usize,
     cloud: bool,
     polish: bool,
+    local_paused: bool,
     session: Option<Session>,
     pending: Option<Answer>,
     translated: Option<String>,
@@ -285,7 +315,21 @@ impl Editor {
         let direct = self.from == self.to && !self.polish;
         let local = self.from < 2 && self.to < 2 && !direct && !self.polish && key != POLISH;
         let mut ready = self.cloud && !direct && !local;
-        if key == POLL {
+        let chinese_space = key == 32
+            && !self.line.english
+            && self.line.raw.is_empty()
+            && !self.line.pasted
+            && !self.line.source.chars().any(|c| c.is_ascii_alphanumeric())
+            && (local || ready);
+        let key = if chinese_space { 13 } else { key };
+        let restore_local =
+            local && !self.local_paused && self.line.raw.is_empty() && matches!(key, 27 | 8);
+        if key != POLL {
+            self.local_paused = restore_local;
+        }
+        if restore_local {
+            self.line.pasted = true;
+        } else if key == POLL {
             unchanged = true;
             if let Some(slot) = self.pending.clone() {
                 let answer = slot.lock().ok().and_then(|mut v| v.take());
@@ -398,7 +442,12 @@ impl Editor {
         }
         r.length = put(&mut r.text, &text) as u32;
         r.finished = finish as u32;
-        if local && self.line.raw.is_empty() && r.length > 0 && !matches!(key, ORIGINAL | 27) {
+        if local
+            && !self.local_paused
+            && self.line.raw.is_empty()
+            && r.length > 0
+            && !matches!(key, ORIGINAL | 27)
+        {
             r.flags |= 128;
         }
         if finish {
@@ -427,6 +476,8 @@ impl Editor {
         } else if self.translated.is_some() {
             r.flags |= 8;
             message = format!("{}    回车确认    ↑↓ 换译    Esc 原文", self.line.source);
+        } else if self.local_paused {
+            message = "回车转换    Shift+Enter 原文".into();
         } else if local {
             r.flags |= 8;
             message = format!("{}    回车确认    Shift+Enter 原文", self.line.source);
@@ -441,6 +492,11 @@ impl Editor {
             );
         } else {
             message = "回车上屏    需要翻译可在托盘设置 API key".into();
+        }
+        if self.line.raw.is_empty() && !direct {
+            let labels = ["简", "繁", "粤", "英"];
+            let to = if self.polish { self.from } else { self.to };
+            message = format!("{} → {}    {}", labels[self.from], labels[to], message);
         }
         put(&mut r.panel[..383], &message);
         true
@@ -464,6 +520,7 @@ extern "C" fn rt_create(from: u32, to: u32, scene: u32, cloud: u32, query: Query
         Box::into_raw(Box::new(Editor {
             line: Line {
                 english: from == 3,
+                cantonese: from == 2,
                 ..Line::default()
             },
             from: from as usize,
@@ -471,6 +528,7 @@ extern "C" fn rt_create(from: u32, to: u32, scene: u32, cloud: u32, query: Query
             scene: scene as usize,
             cloud: session.is_some(),
             polish: false,
+            local_paused: false,
             session,
             pending: None,
             translated: None,

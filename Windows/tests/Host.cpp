@@ -35,6 +35,18 @@ struct Box {
     }
     ~Box(){ doc->Pop(TF_POPF_ALL); }
 };
+BOOL CALLBACK checkPanel(HWND w, LPARAM p) {
+        if(GetPropW(w,L"Retongue.Candidates") && IsWindowVisible(w)) {
+            *reinterpret_cast<BOOL*>(p)=TRUE;
+            return FALSE;
+        }
+        return TRUE;
+}
+bool visiblePanel(){
+    BOOL found=FALSE;
+    EnumThreadWindows(GetCurrentThreadId(),checkPanel,reinterpret_cast<LPARAM>(&found));
+    return found!=FALSE;
+}
 // No Store, SetWindowText, WM_CHAR injection or custom drawing in this test.
 void nativeEdit(ITfThreadMgr* mgr,ITfKeystrokeMgr* keys) {
     CHECK(LoadLibraryW(L"msftedit.dll"));
@@ -75,8 +87,10 @@ void nativeEdit(ITfThreadMgr* mgr,ITfKeystrokeMgr* keys) {
         CHECK(!wcscmp(text,expected));
     };
     press('N',L"n"); press('I',L"ni"); press('H',L"nih"); press('A',L"niha"); press('O',L"nihao");
+    CHECK(visiblePanel() && GetFocus()==field);
     press(VK_SPACE,L"你好");
     press(VK_RETURN,L"你好");
+    CHECK(!visiblePanel());
     DestroyWindow(parent);
     puts("W0PASS native RichEdit preedit and commit");
 }
@@ -125,6 +139,40 @@ int main(int argc,char** argv) {
     };
     if (argc>1 && !strcmp(argv[1],"native")) {
         nativeEdit(mgr.Get(),keys.Get());
+    } else if (argc>1 && !strcmp(argv[1],"mixed-ci")) {
+        // Only on the disposable Windows runner. Never read an existing clipboard.
+        a.focus(mgr.Get());
+        constexpr wchar_t sample[]=L"TinyBox";
+        CHECK(OpenClipboard(a.store->hwnd));
+        CHECK(EmptyClipboard());
+        HGLOBAL data=GlobalAlloc(GMEM_MOVEABLE,sizeof(sample));
+        CHECK(data);
+        void* dest=GlobalLock(data);
+        CHECK(dest);
+        memcpy(dest,sample,sizeof(sample));
+        GlobalUnlock(data);
+        CHECK(SetClipboardData(CF_UNICODETEXT,data));
+        CHECK(CloseClipboard());
+        auto paste=[&](BOOL expect){
+            BYTE previous[256]{},down[256]{};
+            CHECK(GetKeyboardState(previous));
+            down[VK_CONTROL]=down[VK_LCONTROL]=0x80;
+            CHECK(SetKeyboardState(down));
+            press(a,'V',expect);
+            CHECK(SetKeyboardState(previous));
+        };
+        paste(FALSE);
+        for(UINT ch:{'N','I','H','A','O'})press(a,ch);
+        press(a,VK_SPACE);
+        CHECK(a.store->text==L"你好");
+        press(a,'A');press(a,'P');press(a,'I');press(a,VK_TAB);
+        CHECK(a.store->text==L"你好api");
+        paste(TRUE);
+        CHECK(a.store->text==L"你好apiTinyBox");
+        for(UINT ch:{'C','E','S','H','I'})press(a,ch);
+        press(a,VK_RETURN);
+        CHECK(a.store->text==L"你好apiTinyBox测试" && a.store->ends==1);
+        puts("W0PASS TSF mixed candidate, Tab, Ctrl+V, resume, one commit");
     } else if (argc>1 && !strcmp(argv[1],"reject")) {
         a.store->ignoreWrite=true;
         BOOL taken{};
