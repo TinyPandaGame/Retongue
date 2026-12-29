@@ -48,7 +48,11 @@ inline LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp) try {
             id=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_RIGHTBUTTON,pt.x,pt.y,0,w,nullptr);
             DestroyMenu(menu);
         }
-        if(id==1) DialogBoxW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(200),nullptr,settings::dialog);
+        if(id==1) {
+            auto draft=settings::current.styles;
+            DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(200),nullptr,settings::dialog,
+                            reinterpret_cast<LPARAM>(&draft));
+        }
         else if(id) {
             auto o=settings::current;
             if(id==2) {

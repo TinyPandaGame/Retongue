@@ -232,6 +232,33 @@ pub unsafe extern "C" fn ds_session_set_languages(
     }
 }
 
+pub fn scene_preset(scene: &str) -> Option<&'static str> {
+    language::Scene::parse(scene).map(language::Scene::preset)
+}
+
+/// # Safety
+/// Supply a UTF-8 scene identifier. Free the result with ds_string_free.
+#[no_mangle]
+pub unsafe extern "C" fn ds_scene_preset(scene: *const c_char) -> *mut c_char {
+    cstr(scene)
+        .and_then(scene_preset)
+        .map_or(ptr::null_mut(), to_c_string)
+}
+
+/// # Safety
+/// Supply a live session and two valid UTF-8 C strings.
+#[no_mangle]
+pub unsafe extern "C" fn ds_session_set_scene_style(
+    session: *mut Session,
+    scene: *const c_char,
+    style: *const c_char,
+) -> i32 {
+    match (session_ref(session), cstr(scene), cstr(style)) {
+        (Some(s), Some(name), Some(value)) if s.set_scene_style(name, value) => 0,
+        _ => 5,
+    }
+}
+
 /// # Safety
 /// Supply a valid session and a UTF-8 scene identifier.
 #[no_mangle]

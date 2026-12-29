@@ -2,6 +2,7 @@
 #include <shellapi.h>
 #include "Profiles.h"
 #include <array>
+#include <algorithm>
 #include "Runtime.h"
 
 namespace settings {
@@ -9,7 +10,9 @@ using std::wstring;
 constexpr const char* formats[]={"chat","responses","messages","gemini"};
 constexpr const wchar_t* languages[]={L"简体中文",L"繁體中文",L"粤语（香港）",L"English"};
 constexpr const wchar_t* scenes[]={L"日常沟通",L"游戏用语",L"正式场合",L"轻松调侃"};
+using Styles=std::array<wstring,std::size(scenes)>;
 struct Options {
+    Styles styles;
     unsigned from=0,to=3,scene=0,provider=0,format=0;
     bool cloud=false,think=false;
     wstring url,model;
@@ -78,6 +81,10 @@ inline Options profile(unsigned p) {
 inline Options load() {
     Options o=profile(number(L"provider",0,static_cast<unsigned>(std::size(providers))));
     o.from=number(L"from",0,4); o.to=number(L"to",3,4); o.scene=number(L"scene",0,4);
+    for(size_t i=0;i<o.styles.size();++i) {
+        auto style=get(L"sceneStyle"+std::to_wstring(i),L"");
+        if (style.size()<=500) o.styles[i]=std::move(style);
+    }
     auto key=readKey(o);
     configure(o,key);
     SecureZeroMemory(key.data(),key.size()*2);
@@ -112,7 +119,62 @@ inline wstring field(HWND w,int id){
     SecureZeroMemory(value,sizeof(value));
     return result;
 }
-inline INT_PTR CALLBACK dialog(HWND w,UINT msg,WPARAM wp,LPARAM) try {
+struct SceneDraft {
+    unsigned scene;
+    wstring original,edited;
+};
+inline wstring preference(HWND w) {
+    auto text=field(w,301);
+    text.erase(std::remove(text.begin(),text.end(),L'\r'),text.end());
+    auto first=text.find_first_not_of(L" \n\t");
+    if(first==wstring::npos) return {};
+    return text.substr(first,text.find_last_not_of(L" \n\t")-first+1);
+}
+inline void updateSceneControls(HWND w,const wstring& original) {
+    auto text=preference(w);
+    SetDlgItemTextW(w,303,(std::to_wstring(text.size())+L" / 500").c_str());
+    EnableWindow(GetDlgItem(w,IDOK),!text.empty() && text.size()<=500);
+    EnableWindow(GetDlgItem(w,302),text!=original);
+}
+inline INT_PTR CALLBACK editScene(HWND w,UINT msg,WPARAM wp,LPARAM lp) try {
+    if(msg==WM_INITDIALOG) {
+        SetWindowLongPtrW(w,DWLP_USER,lp);
+        auto& d=*reinterpret_cast<SceneDraft*>(lp);
+        SetWindowTextW(w,(wstring(L"编辑场景 · ")+scenes[d.scene]).c_str());
+        SetPropW(GetDlgItem(w,301),L"Retongue.Secret",reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(1)));
+        SendDlgItemMessageW(w,301,EM_SETLIMITTEXT,1001,0);
+        wstring display;
+        for(auto ch:d.edited.empty()?d.original:d.edited) {
+            if(ch==L'\n') display+=L'\r';
+            display+=ch;
+        }
+        SetDlgItemTextW(w,301,display.c_str());
+        updateSceneControls(w,d.original);
+        return TRUE;
+    }
+    if(msg==WM_CLOSE){EndDialog(w,IDCANCEL);return TRUE;}
+    if(msg!=WM_COMMAND) return FALSE;
+    auto d=reinterpret_cast<SceneDraft*>(GetWindowLongPtrW(w,DWLP_USER));
+    if(!d) return FALSE;
+    auto id=LOWORD(wp);
+    if(id==IDCANCEL){EndDialog(w,IDCANCEL);return TRUE;}
+    if(id==302 || (id==301 && HIWORD(wp)==EN_CHANGE)) {
+        if(id==302) SetDlgItemTextW(w,301,d->original.c_str());
+        updateSceneControls(w,d->original);
+        return TRUE;
+    }
+    if(id!=IDOK) return FALSE;
+    auto text=preference(w);
+    if(text.empty() || text.size()>500) return TRUE;
+    d->edited=text==d->original ? L"" : text;
+    EndDialog(w,IDOK);
+    return TRUE;
+} catch(...) {return FALSE;}
+
+inline INT_PTR CALLBACK dialog(HWND w,UINT msg,WPARAM wp,LPARAM lp) try {
+    if(msg==WM_INITDIALOG) SetWindowLongPtrW(w,DWLP_USER,lp);
+    auto styles=reinterpret_cast<Styles*>(GetWindowLongPtrW(w,DWLP_USER));
+    if(!styles) return FALSE;
     if(msg==WM_INITDIALOG) {
         for(auto l:languages){add(w,201,l);add(w,202,l);}
         for(auto name:scenes) add(w,204,name);
@@ -130,6 +192,15 @@ inline INT_PTR CALLBACK dialog(HWND w,UINT msg,WPARAM wp,LPARAM) try {
     if(msg!=WM_COMMAND) return FALSE;
     unsigned id=LOWORD(wp),action=HIWORD(wp);
     if(id==IDCANCEL){EndDialog(w,0);return TRUE;}
+    if(id==212) {
+        auto i=choice(w,204);
+        wchar_t preset[501]{};
+        if(i>=styles->size() || !rt_scene_preset(i,preset,std::size(preset))) return TRUE;
+        SceneDraft d{i,preset,(*styles)[i]};
+        if(DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(300),w,editScene,
+                          reinterpret_cast<LPARAM>(&d))==IDOK) (*styles)[i]=d.edited;
+        return TRUE;
+    }
     if(id==203){auto old=choice(w,201); select(w,201,choice(w,202));select(w,202,old);return TRUE;}
     if(id==206 && action==CBN_SELCHANGE) {
         auto p=choice(w,206); if(p<std::size(providers))fill(w,profile(p));return TRUE;
@@ -140,10 +211,18 @@ inline INT_PTR CALLBACK dialog(HWND w,UINT msg,WPARAM wp,LPARAM) try {
     if(id==211){mask(w,!SendDlgItemMessageW(w,210,EM_GETPASSWORDCHAR,0,0));return TRUE;}
     if(id!=IDOK)return FALSE;
     Options o;
+    o.styles=*styles;
     o.from=choice(w,201);o.to=choice(w,202);o.scene=choice(w,204);
     o.provider=choice(w,206); o.format=choice(w,207); o.think=IsDlgButtonChecked(w,205)==BST_CHECKED;
     o.url=field(w,208); o.model=field(w,209);
     auto key=field(w,210);
+    for(const auto& style:o.styles) {
+        if(key.size()>=8 && style.find(key)!=wstring::npos) {
+            SecureZeroMemory(key.data(),key.size()*2);
+            MessageBoxW(w,L"场景说明中不能包含 API key。",L"保存失败",MB_ICONWARNING);
+            return TRUE;
+        }
+    }
     auto suffix=std::to_wstring(o.provider);
     bool ok=o.provider<std::size(providers) && o.from<4 && o.to<4 && o.scene<4
         && configure(o,key) && saveKey(o,key)
@@ -152,6 +231,14 @@ inline INT_PTR CALLBACK dialog(HWND w,UINT msg,WPARAM wp,LPARAM) try {
         && put(L"from",std::to_wstring(o.from)) && put(L"to",std::to_wstring(o.to))
         && put(L"scene",std::to_wstring(o.scene)) && put(L"provider",suffix);
     SecureZeroMemory(key.data(),key.size()*2);
+    for(size_t i=0;ok && i<o.styles.size();++i) {
+        if(o.styles[i]==current.styles[i]) continue;
+        auto name=L"sceneStyle"+std::to_wstring(i);
+        if(o.styles[i].empty()) {
+            auto rc=RegDeleteKeyValueW(HKEY_CURRENT_USER,path,name.c_str());
+            ok=rc==ERROR_SUCCESS || rc==ERROR_FILE_NOT_FOUND;
+        } else ok=put(name,o.styles[i]);
+    }
     if(ok){apply(o);EndDialog(w,1);}
     else {apply(load()); MessageBoxW(w,L"请检查 HTTPS 地址、模型和凭据管理器。",L"保存失败",MB_ICONWARNING);}
     return TRUE;

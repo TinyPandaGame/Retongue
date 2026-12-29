@@ -63,7 +63,7 @@ extern "C" fn query(_: u32, p: *const c_char, page: u32, out: *mut u8) -> u32 {
     candidates.len() as u32
 }
 fn editor(target: u32) -> Box<Editor> {
-    unsafe { Box::from_raw(rt_create(0, target, 0, 0, query)) }
+    unsafe { Box::from_raw(rt_create(0, target, 0, 0, query, c"".as_ptr())) }
 }
 fn press(e: &mut Editor, key: u32, payload: &str) -> Reply {
     let mut out: Reply = unsafe { std::mem::zeroed() };
@@ -145,7 +145,7 @@ fn plain_chinese_space_confirms_preview_while_english_keeps_spaces() {
     let result = press(&mut e, 32, "");
     assert_eq!(result.finished, 1);
     assert_eq!(text(&result), "Hello");
-    let mut english = unsafe { Box::from_raw(rt_create(3, 0, 0, 0, query)) };
+    let mut english = unsafe { Box::from_raw(rt_create(3, 0, 0, 0, query, c"".as_ptr())) };
     type_text(&mut english.line, "Hi");
     assert_eq!(text(&press(&mut english, 32, "")), "Hi ");
 }
@@ -199,4 +199,28 @@ fn excessive_abbreviations_stay_editable_without_unbounded_lookups() {
         assert!(s.input(k, "", |_, _| panic!("unbounded lookup")));
     }
     assert_eq!(s.visible().len(), 999);
+}
+
+#[test]
+fn native_scene_editor_uses_shared_defaults_and_bounded_buffers() {
+    for (i, id) in SCENES.iter().enumerate() {
+        let mut buf = [0u16; 501];
+        unsafe {
+            assert!(!rt_scene_preset(i as u32, buf.as_mut_ptr(), 1));
+            assert!(rt_scene_preset(i as u32, buf.as_mut_ptr(), buf.len()));
+        }
+        let n = buf.iter().position(|v| *v == 0).unwrap();
+        assert_eq!(
+            String::from_utf16(&buf[..n]).unwrap(),
+            dsime::scene_preset(id).unwrap()
+        );
+    }
+    unsafe {
+        assert!(!rt_scene_preset(4, std::ptr::null_mut(), 0));
+        let style = CString::new("x".repeat(501)).unwrap();
+        assert!(rt_create(0, 3, 1, 1, query, style.as_ptr()).is_null());
+        let editor = rt_create(0, 3, 1, 1, query, c"保留简称".as_ptr());
+        assert!(!editor.is_null());
+        rt_drop(editor);
+    }
 }

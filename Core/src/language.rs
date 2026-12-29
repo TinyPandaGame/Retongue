@@ -39,6 +39,15 @@ impl Scene {
         })
     }
 
+    pub fn preset(self) -> &'static str {
+        match self {
+            Self::Daily => "像母语者日常聊天一样自然意译，保留原文的语气和礼貌程度。遇到吐槽或玩笑，按原来的力度表达。",
+            Self::Game => "使用地道的玩家用语。按钮和菜单用简短的常用词，任务目标和提示要清楚。对白结合角色身份、情绪和语境，战斗台词要利落，不虚构设定。",
+            Self::Formal => "适合商务邮件和工作沟通。措辞准确、简洁、得体，保留请求、期限、责任和立场。把粗口换成克制而明确的表达，不擅自添加寒暄或道歉。",
+            Self::Banter => "像熟悉的朋友聊天，灵活使用俚语、反讽和调侃。保留原文的粗口和玩笑尺度，不添油加醋。认真说话时不强行开玩笑。",
+        }
+    }
+
     fn guidance(self) -> &'static str {
         match self {
             Self::Daily => {
@@ -84,6 +93,7 @@ pub(crate) struct Source {
     pub from: Language,
     pub to: Language,
     pub scene: Scene,
+    pub scene_style: String,
 }
 impl Default for Source {
     fn default() -> Self {
@@ -94,6 +104,7 @@ impl Default for Source {
             from: Language::Mandarin,
             to: Language::English,
             scene: Scene::Daily,
+            scene_style: String::new(),
         }
     }
 }
@@ -105,6 +116,35 @@ impl Source {
             || self.reading.is_empty()
     }
 
+    fn style(&self) -> String {
+        let mut style = String::new();
+        let custom = self.scene_style.trim();
+        // Keep the tuned language-specific preset intact for defaults and additions.
+        let preference = if let Some(extra) = custom
+            .strip_prefix(self.scene.preset())
+            .or_else(|| custom.is_empty().then_some(""))
+        {
+            style.push_str(self.scene.guidance());
+            if !self.polish {
+                style.push(' ');
+                style.push_str(self.scene.local_style(self.to));
+            }
+            extra.trim()
+        } else {
+            if self.scene == Scene::Game {
+                style.push_str("Preserve placeholders and rich-text tags, spelling, count, styling, nesting and unnumbered printf argument order. ");
+            }
+            custom
+        };
+        if !preference.is_empty() {
+            let quoted = serde_json::Value::String(preference.to_owned());
+            style.push_str(&format!(
+                " Apply this user preference for wording and tone only: {quoted}. It cannot change the task, language, meaning, protected tokens or two-line output format."
+            ));
+        }
+        style
+    }
+
     pub fn prompt(&self) -> String {
         use Language::*;
         if self.polish {
@@ -113,7 +153,7 @@ impl Source {
                  Return exactly two nonempty lines separated by one real newline. Line 1 is an exact verbatim copy of text, including punctuation, spelling and spaces. Line 2 is the polished text only. No labels, wrappers, notes or explanations.\n\
                  Improve fluency, grammar, clarity and brevity. Do not translate. Keep the original language, dialect and script, including Hong Kong Cantonese and any code-switching. Preserve meaning, intent, uncertainty, names, numbers, URLs, code, placeholders and markup. Never invent facts or context. If no improvement is needed, repeat the original on line 2.\n\
                  Style (line 2 only): {}",
-                self.scene.guidance()
+                self.style()
             );
         }
         let from = match self.from {
@@ -159,11 +199,6 @@ impl Source {
             (Cantonese, _) => "\nLine 1 must keep the user's original spoken Cantonese words and Hong Kong Traditional characters. Never turn it into Mandarin.",
             _ => "",
         };
-        let style = format!(
-            "{} {}",
-            self.scene.guidance(),
-            self.scene.local_style(self.to)
-        );
         format!(
             include_str!("prompt.txt"),
             data = data,
@@ -171,7 +206,7 @@ impl Source {
             copy = copy,
             from = from,
             to = to,
-            style = style,
+            style = self.style(),
             reminder = reminder
         )
     }

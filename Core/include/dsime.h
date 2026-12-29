@@ -104,6 +104,10 @@ void       ds_session_free(DsSession *session);
 int32_t ds_session_set_languages(DsSession *session, const char *source, const char *target);
 /* Scene: daily (default), game, formal or banter. */
 int32_t ds_session_set_scene(DsSession *session, const char *scene);
+/* Editable default, owned by caller. Release with ds_string_free. */
+char *ds_scene_preset(const char *scene);
+/* Empty style restores the default. Limit: 500 UTF-16 units. */
+int32_t ds_session_set_scene_style(DsSession *session, const char *scene, const char *style);
 int32_t ds_session_set_source(DsSession *session, const char *text, const char *reading);
 /* Explicit same-language editing of one selected line. Never set by typing. */
 int32_t ds_session_set_polish_source(DsSession *session, const char *text);

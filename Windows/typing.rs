@@ -515,9 +515,34 @@ impl Editor {
     }
 }
 #[no_mangle]
-extern "C" fn rt_create(from: u32, to: u32, scene: u32, cloud: u32, query: Query) -> *mut Editor {
+unsafe extern "C" fn rt_scene_preset(scene: u32, out: *mut u16, capacity: usize) -> bool {
+    let Some(text) = SCENES
+        .get(scene as usize)
+        .and_then(|id| dsime::scene_preset(id))
+    else {
+        return false;
+    };
+    let len = text.encode_utf16().count();
+    if out.is_null() || capacity <= len {
+        return false;
+    }
+    let buf = std::slice::from_raw_parts_mut(out, len + 1);
+    put(buf, text);
+    buf[len] = 0;
+    true
+}
+
+#[no_mangle]
+unsafe extern "C" fn rt_create(
+    from: u32,
+    to: u32,
+    scene: u32,
+    cloud: u32,
+    query: Query,
+    style: *const c_char,
+) -> *mut Editor {
     catch_unwind(|| {
-        if from >= 4 || to >= 4 || scene >= 4 {
+        if from >= 4 || to >= 4 || scene >= 4 || style.is_null() {
             return std::ptr::null_mut();
         }
         let session = if cloud != 0 {
@@ -527,7 +552,12 @@ extern "C" fn rt_create(from: u32, to: u32, scene: u32, cloud: u32, query: Query
         };
         if let Some(s) = &session {
             s.set_languages(LANG[from as usize], LANG[to as usize]);
-            s.set_scene(SCENES[scene as usize]);
+            let Ok(style) = CStr::from_ptr(style).to_str() else {
+                return std::ptr::null_mut();
+            };
+            if !s.set_scene_style(SCENES[scene as usize], style) {
+                return std::ptr::null_mut();
+            }
         }
         Box::into_raw(Box::new(Editor {
             line: Line {
