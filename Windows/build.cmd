@@ -29,12 +29,14 @@ if "%mode%"=="check" (
   exit /b 0
 )
 if "%1"=="x64" (
+  %cpp% ..\..\tests\TrayRegistration.cpp /Fe:TrayRegistration.exe || exit /b 1
+  TrayRegistration.exe || exit /b 1
   rc /nologo /fo Settings.res ..\..\Settings.rc || exit /b 1
   %cpp% /DRIME_IMPORTS ..\..\tests\Dictionary.cpp rime.lib %libs% /Fe:Dictionary.exe || exit /b 1
   if not exist test-data mkdir test-data
   Dictionary.exe data test-data || exit /b 1
   %cc% /c w0_s.c || exit /b 1
-  %cpp% ..\..\Server.cpp /DRIME_IMPORTS Settings.res w0_s.obj retongue_typing.dll.lib rime.lib %libs% /Fe:Retongue.exe /link /subsystem:windows || exit /b 1
+  %cpp% ..\..\Server.cpp /DRIME_IMPORTS Settings.res w0_s.obj retongue_typing.dll.lib rime.lib %libs% taskschd.lib /Fe:Retongue.exe /link /subsystem:windows || exit /b 1
 )
 %cpp% /LD ..\..\Service.cpp w0_c.obj %libs% /Fe:RetongueTSF.dll /link /def:..\..\Service.def || exit /b 1
 %cpp% ..\..\tests\Protocol.cpp w0_c.obj %libs% userenv.lib /Fe:Protocol.exe || exit /b 1
@@ -44,7 +46,7 @@ if "%1"=="x64" (
   Pack.exe Retongue.exe runtime.pack || exit /b 1
   rc /nologo /fo Setup.res ..\..\Setup.rc || exit /b 1
   %cpp% ..\..\Setup.cpp Setup.res %libs% taskschd.lib ntdll.lib /Fe:Retongue-0.0.4-win-test-x64.exe /link /subsystem:windows || exit /b 1
-  %cpp% /DW0_COUNTER ..\..\Server.cpp /DRIME_IMPORTS Settings.res w0_s.obj retongue_typing.dll.lib rime.lib %libs% /Fe:Instrumented.exe /link /subsystem:windows || exit /b 1
+  %cpp% /DW0_COUNTER ..\..\Server.cpp /DRIME_IMPORTS Settings.res w0_s.obj retongue_typing.dll.lib rime.lib %libs% taskschd.lib /Fe:Instrumented.exe /link /subsystem:windows || exit /b 1
   Pack.exe Instrumented.exe test.pack || exit /b 1
   rc /nologo /d W0_COUNTER /fo Setup.res ..\..\Setup.rc || exit /b 1
   %cpp% /DW0_TEST_SERVER ..\..\Setup.cpp Setup.res %libs% taskschd.lib ntdll.lib /Fe:TestSetup.exe /link /subsystem:windows || exit /b 1

@@ -28,16 +28,30 @@ inline bool success(HRESULT hr) {
     error=static_cast<DWORD>(hr);
     return false;
 }
+inline bool connect(ComPtr<ITaskFolder>& root) {
+    VARIANT none{};
+    ComPtr<ITaskService> service;
+    return success(CoCreateInstance(CLSID_TaskScheduler,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&service)))
+        && success(service->Connect(none,none,none,none)) && success(service->GetFolder(B(L"\\"),&root));
+}
+inline bool startExisting() {
+    auto sid=user();
+    if(sid.empty())return false;
+    ComPtr<ITaskFolder> root;
+    ComPtr<IRegisteredTask> task;
+    ComPtr<IRunningTask> running;
+    VARIANT none{};
+    return connect(root) && success(root->GetTask(B((L"Retongue-W0-"+sid).c_str()),&task))
+        && success(task->Run(none,&running));
+}
 inline bool configure(const std::wstring& exe,bool add) {
     auto sid=user();
     if (sid.empty()) return false;
     B name((L"Retongue-W0-"+sid).c_str());
     VARIANT none{};
-    ComPtr<ITaskService> service;
     ComPtr<ITaskFolder> root;
     ComPtr<IRegisteredTask> task;
-    if (!success(CoCreateInstance(CLSID_TaskScheduler,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&service)))
-        || !success(service->Connect(none,none,none,none)) || !success(service->GetFolder(B(L"\\"),&root))) return false;
+    if (!connect(root)) return false;
     if (!add) {
         auto hr=root->GetTask(name,&task);
         if (hr==HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)) return true;

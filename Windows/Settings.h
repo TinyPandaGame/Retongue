@@ -171,8 +171,10 @@ inline INT_PTR CALLBACK editScene(HWND w,UINT msg,WPARAM wp,LPARAM lp) try {
     return TRUE;
 } catch(...) {return FALSE;}
 
+inline HWND window{};
 inline INT_PTR CALLBACK dialog(HWND w,UINT msg,WPARAM wp,LPARAM lp) try {
-    if(msg==WM_INITDIALOG) SetWindowLongPtrW(w,DWLP_USER,lp);
+    if(msg==WM_NCDESTROY) window=nullptr;
+    if(msg==WM_INITDIALOG) {window=w;SetWindowLongPtrW(w,DWLP_USER,lp);}
     auto styles=reinterpret_cast<Styles*>(GetWindowLongPtrW(w,DWLP_USER));
     if(!styles) return FALSE;
     if(msg==WM_INITDIALOG) {

@@ -5,6 +5,7 @@
 extern "C" __declspec(dllimport) LONG NTAPI RtlGetVersion(PRTL_OSVERSIONINFOW);
 #include "Identifiers.h"
 #include "Task.h"
+#include "SettingsLauncher.h"
 #include "Profiles.h"
 #include "Payload.h"
 using std::wstring;
@@ -13,6 +14,50 @@ constexpr auto uninstall=L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninsta
 constexpr const wchar_t* files[]={L"Retongue.exe",L"RetongueTSF.dll",L"RetongueTSF32.dll",L"LICENSE.ds-input.txt",L"Setup.exe",L"rime.dll",L"retongue_typing.dll"};
 wstring dir,self;
 bool pending=false;
+
+// This runs in the installing user's session, never in the elevated worker.
+bool settingsLink(bool add) {
+    wchar_t programs[MAX_PATH]{};
+    if (FAILED(SHGetFolderPathW(nullptr,CSIDL_PROGRAMS|(add?CSIDL_FLAG_CREATE:0),nullptr,0,programs))) return false;
+    const auto path=wstring(programs)+L"\\Retongue 设置.lnk";
+    const auto server=dir+files[0];
+    auto attr=GetFileAttributesW(path.c_str());
+    if(attr==INVALID_FILE_ATTRIBUTES) {
+        if(GetLastError()!=ERROR_FILE_NOT_FOUND)return false;
+        if(!add)return true;
+    } else if(attr&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY))return !add;
+    ComPtr<IShellLinkW> link;
+    ComPtr<IPersistFile> file;
+    if(FAILED(CoCreateInstance(CLSID_ShellLink,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&link)))
+        || FAILED(link.As(&file)))return false;
+    if(attr!=INVALID_FILE_ATTRIBUTES) {
+        // Don't overwrite or remove an unrelated shortcut with the same name.
+        wchar_t target[MAX_PATH]{},args[MAX_PATH]{};
+        if(FAILED(file->Load(path.c_str(),STGM_READ)) ||
+           FAILED(link->GetPath(target,MAX_PATH,nullptr,SLGP_RAWPATH)) ||
+           FAILED(link->GetArguments(args,MAX_PATH)) ||
+           _wcsicmp(target,server.c_str()) || wcscmp(args,launcher::arguments))return !add;
+        if(add)return true;
+        file.Reset();link.Reset();
+        if(!DeleteFileW(path.c_str()))return false;
+        SHChangeNotify(SHCNE_DELETE,SHCNF_PATHW,path.c_str(),nullptr);
+        return true;
+    }
+    if (FAILED(link->SetPath(server.c_str())) || FAILED(link->SetArguments(launcher::arguments))
+        || FAILED(link->SetDescription(L"设置输入语言、翻译服务和场景"))
+        || FAILED(file->Save(path.c_str(),TRUE)))return false;
+    SHChangeNotify(SHCNE_CREATE,SHCNF_PATHW,path.c_str(),nullptr);
+    return true;
+}
+INT_PTR CALLBACK finishDialog(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
+    if(msg==WM_INITDIALOG) {
+        SetDlgItemTextW(w,106,reinterpret_cast<LPCWSTR>(lp));
+        return TRUE;
+    }
+    if(msg==WM_CLOSE || (msg==WM_COMMAND && LOWORD(wp)==IDCANCEL)) {EndDialog(w,IDCANCEL);return TRUE;}
+    if(msg==WM_COMMAND && LOWORD(wp)==IDOK) {EndDialog(w,IDOK);return TRUE;}
+    return FALSE;
+}
 
 bool supported() {
     USHORT process{},native{};
@@ -289,9 +334,10 @@ bool removeUser() {
         startup::configure(dir+files[0],true);
         return false;
     }
+    bool removedLink=settingsLink(false);
     settings::eraseSettings();
     auto rc=RegDeleteTreeW(HKEY_CURRENT_USER,L"Software\\Microsoft\\CTF\\TIP\\{732AAE7A-D2F6-42A7-A2B5-363DDF2A0E58}");
-    return (!rc || rc==ERROR_FILE_NOT_FOUND || rc==ERROR_PATH_NOT_FOUND) && erase(HKEY_CURRENT_USER,uninstall,0);
+    return (!rc || rc==ERROR_FILE_NOT_FOUND || rc==ERROR_PATH_NOT_FOUND) && erase(HKEY_CURRENT_USER,uninstall,0) && removedLink;
 }
 }
 int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR args,int) try {
@@ -326,9 +372,22 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR args,int) try {
         show(failure().c_str(),MB_ICONERROR);
         return 5;
     }
-    show(pending? (uninstalling ? L"已取消注册。重启电脑后将删除使用中的文件。" : L"更新完成。请保存工作并重启电脑以加载新版本，清理旧文件。"):
-        updating && !uninstalling ? L"更新完成。请重新打开正在使用输入法的应用，按 Win + 空格选择 Retongue。":
-        uninstalling ? L"卸载完成。":L"安装完成。按 Win + 空格选择 Retongue。点击托盘 R 设置语言和翻译服务。\n如果列表未刷新，请注销 Windows 后重新登录。");
+    if(uninstalling)show(pending?L"已取消注册。重启电脑后将删除使用中的文件。":L"卸载完成。");
+    else {
+        bool linked=settingsLink(true);
+        wstring text=updating?L"更新完成。原有设置已保留。":L"安装完成。可以直接离线打字。";
+        if(pending)text+=L"请保存工作并重启电脑以加载新版本。";
+        else if(updating)text+=L"请重新打开正在使用输入法的应用。";
+        text+=L"\n按 Win + 空格选择 Retongue。";
+        text+=linked?L"\n\n以后可在开始菜单打开「Retongue 设置」，选择语言、翻译服务和场景。":
+                     L"\n\n未能添加开始菜单入口。可在此打开设置，或稍后重新运行安装程序修复。";
+        if(!quiet) {
+            auto result=DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(105),nullptr,
+                                        finishDialog,reinterpret_cast<LPARAM>(text.c_str()));
+            if(result==-1)result=show((text+L"\n\n现在打开设置吗？").c_str(),MB_YESNO|MB_ICONINFORMATION);
+            if(result==IDOK || result==IDYES)launcher::show((dir+files[0]).c_str());
+        }
+    }
     CoUninitialize();
     return pending ? 3010 : 0;
 } catch (...) { return 6; }

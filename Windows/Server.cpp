@@ -108,9 +108,11 @@ int WINAPI wWinMain(HINSTANCE h,HINSTANCE,PWSTR args,int) try {
         dictionary::close();
         return ok?0:12;
     }
-    if(!wcscmp(args,L"/settings")) {
-        auto trayWindow=FindWindowW(L"Retongue.Tray.004",L"Retongue");
-        if(trayWindow) {PostMessageW(trayWindow,tray::open,0,0);return 0;}
+    if(!wcscmp(args,launcher::arguments)) {
+        if(FAILED(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED)))return 9;
+        bool opened=launcher::show(path);
+        CoUninitialize();
+        return opened?0:9;
     }
     if (!owner.init()) return 1;
     LPWSTR sid{};

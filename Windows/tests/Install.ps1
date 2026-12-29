@@ -1,6 +1,59 @@
 $ErrorActionPreference = 'Stop'
 Set-Location "$PSScriptRoot\..\out"
 $folder = "$env:ProgramFiles\RetongueW0"
+$link = Join-Path ([Environment]::GetFolderPath('Programs')) 'Retongue 设置.lnk'
+function Confirm-Link {
+    if (!(Test-Path -LiteralPath $link)) { throw 'W0FAIL missing Start menu settings' }
+    $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
+    if ($shortcut.TargetPath -ne "$folder\Retongue.exe" -or $shortcut.Arguments -ne '/settings') {
+        throw 'W0FAIL incorrect settings shortcut'
+    }
+}
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class SettingsTest {
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+    public static extern IntPtr FindWindow(string cls, string title);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr window, int id);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+    [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr w, uint m, IntPtr a, IntPtr b);
+}
+'@
+function Invoke-SetupButton($setup, $caption) {
+    for ($i=0; $i -lt 1200 -and !$setup.HasExited; ++$i) {
+        Start-Sleep -Milliseconds 100
+        $dialog = [SettingsTest]::FindWindow('#32770',$caption)
+        [uint32]$ownerId = 0
+        [void][SettingsTest]::GetWindowThreadProcessId($dialog,[ref]$ownerId)
+        if ($ownerId -ne $setup.Id -or ![SettingsTest]::IsWindowVisible($dialog)) { continue }
+        $button = [SettingsTest]::GetDlgItem($dialog,1)
+        if ([SettingsTest]::IsWindowVisible($button) -and [SettingsTest]::PostMessageW($button,0xF5,0,0)) { return }
+    }
+    throw "W0FAIL setup button $caption"
+}
+function Confirm-Settings {
+    foreach ($state in 'setup','running','stopped') {
+        if ($state -eq 'stopped') {
+            Stop-ScheduledTask -TaskName $task
+            for ($i=0; $i -lt 100 -and (Get-Process Retongue -ErrorAction SilentlyContinue); ++$i) { Start-Sleep -Milliseconds 100 }
+            if (Get-Process Retongue -ErrorAction SilentlyContinue) { throw 'W0FAIL task did not stop' }
+        }
+        if ($state -ne 'setup') { Start-Process -FilePath $link }
+        for ($i=0; $i -lt 100; ++$i) {
+            Start-Sleep -Milliseconds 100
+            $w = [SettingsTest]::FindWindow('#32770','Retongue 设置')
+            if ([SettingsTest]::IsWindowVisible($w)) { break }
+        }
+        if (![SettingsTest]::IsWindowVisible($w) -or ![SettingsTest]::GetDlgItem($w,204).ToInt64() -or
+            ![SettingsTest]::GetDlgItem($w,212).ToInt64()) { throw "W0FAIL settings dialog $state" }
+        [void][SettingsTest]::PostMessageW($w,0x10,0,0)
+        for ($i=0; $i -lt 50 -and [SettingsTest]::IsWindowVisible($w); ++$i) { Start-Sleep -Milliseconds 100 }
+        if ([SettingsTest]::IsWindowVisible($w)) { throw 'W0FAIL settings close' }
+        Write-Host "W0PASS settings dialog $state"
+    }
+}
 $clsid = '{732AAE7A-D2F6-42A7-A2B5-363DDF2A0E58}'
 $keys = @("HKLM:\SOFTWARE\Classes\CLSID\$clsid","HKLM:\SOFTWARE\Classes\WOW6432Node\CLSID\$clsid",
           "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\RetongueW0")
@@ -14,6 +67,7 @@ function Invoke-Setup($exe, $arguments, $expected) {
     if ($status -ne $expected) { throw "W0FAIL setup $arguments code $status" }
 }
 function Confirm-Clean {
+    if (Test-Path -LiteralPath $link) { throw 'W0FAIL residual Start menu link' }
     foreach ($path in $keys + @($folder,"HKLM:\SOFTWARE\Microsoft\CTF\TIP\$clsid","HKCU:\Software\Microsoft\CTF\TIP\$clsid")) {
         if (Test-Path $path) { throw "W0FAIL residual $path" }
     }
@@ -31,6 +85,7 @@ Remove-Item "$folder\keep"
 Remove-Item $folder
 Confirm-Clean
 Invoke-Setup '.\x64\TestSetup.exe' '/silent' 0
+Confirm-Link
 Invoke-Setup '.\x64\TestSetup.exe' '/uninstall /silent' 0
 Confirm-Clean
 Write-Host 'W0PASS foreign folder protected and fresh install/uninstall'
@@ -39,7 +94,15 @@ if (Test-Path "$folder\rime.dll") { throw 'W0FAIL expected W0' }
 foreach ($step in 'upgrade','reinstall') {
     $marker = [guid]::NewGuid().ToString()
     Set-ItemProperty $keys[2] RetongueTest $marker
-    Invoke-Setup '.\x64\TestSetup.exe' '/silent' 0
+    if ($step -eq 'reinstall') {
+        $setup = Start-Process '.\x64\TestSetup.exe' -PassThru
+        try {
+            Invoke-SetupButton $setup 'Retongue 0.0.4 · Windows 测试版'
+            Invoke-SetupButton $setup 'Retongue 0.0.4'
+            if (!$setup.WaitForExit(15000) -or $setup.ExitCode) { throw 'W0FAIL interactive setup' }
+        } finally { if (!$setup.HasExited) { $setup.Kill() } }
+    } else { Invoke-Setup '.\x64\TestSetup.exe' '/silent' 0 }
+    Confirm-Link
     if ((Get-ItemPropertyValue $keys[2] RetongueTest) -ne $marker) { throw 'W0FAIL lost user registration' }
     foreach ($file in 'rime.dll','RetongueTSF.dll','RetongueTSF32.dll','retongue_typing.dll','data','licenses') {
         if (!(Test-Path "$folder\$file")) { throw "W0FAIL missing $file" }
@@ -53,6 +116,7 @@ try {
     Start-Sleep -Seconds 2
     if (!(Get-Process Retongue -ErrorAction SilentlyContinue)) { throw 'W0FAIL startup' }
     Write-Host 'W0PASS install x64 + x86 and launch'
+    Confirm-Settings
     $failed = @()
     foreach ($arch in 'x64','x86') {
         foreach ($mode in 'native','reject','missing','mixed-ci') {

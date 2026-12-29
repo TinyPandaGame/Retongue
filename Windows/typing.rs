@@ -503,7 +503,7 @@ impl Editor {
                 if self.polish { "润色" } else { "翻译" }
             );
         } else {
-            message = "回车上屏    需要翻译可在托盘设置 API key".into();
+            message = "回车上屏    翻译请到开始菜单 → Retongue 设置".into();
         }
         if self.line.raw.is_empty() && !direct {
             let labels = ["简", "繁", "粤", "英"];

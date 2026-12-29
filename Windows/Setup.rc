@@ -1,3 +1,5 @@
+#pragma code_page(65001)
+#include <windows.h>
 #ifdef W0_COUNTER
 101 RCDATA "test.pack"
 #else
@@ -6,3 +8,13 @@
 102 RCDATA "RetongueTSF.dll"
 103 RCDATA "..\\x86\\RetongueTSF.dll"
 104 RCDATA "..\\..\\LICENSE.ds-input.txt"
+
+105 DIALOGEX 0,0,280,131
+STYLE DS_SETFONT | DS_CENTER | WS_CAPTION | WS_SYSMENU | WS_POPUP
+CAPTION "Retongue 0.0.4"
+FONT 10,"Microsoft YaHei UI"
+BEGIN
+ LTEXT "",106,14,12,252,78
+ PUSHBUTTON "完成",IDCANCEL,108,98,70,21
+ DEFPUSHBUTTON "打开设置",IDOK,185,98,81,21
+END
