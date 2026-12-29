@@ -134,3 +134,349 @@ impl Line {
         true
     }
 }
+
+use dsime::{EngineHandle, Session};
+use std::{
+    ffi::{c_char, CStr, CString},
+    panic::{catch_unwind, AssertUnwindSafe},
+    sync::{Arc, Mutex, OnceLock},
+    time::Instant,
+};
+const LANG: [&str; 4] = ["zh-Hans", "zh-Hant", "yue-Hant-HK", "en"];
+const SCENES: [&str; 4] = ["daily", "game", "formal", "banter"];
+static ENGINE: OnceLock<Option<EngineHandle>> = OnceLock::new();
+fn engine() -> Option<&'static EngineHandle> {
+    ENGINE.get_or_init(|| EngineHandle::new(None).ok()).as_ref()
+}
+type Query = extern "C" fn(u32, *const c_char, u32, *mut u8) -> u32;
+
+#[repr(C)]
+struct Reply {
+    length: u32,
+    finished: u32,
+    flags: u32,
+    text: [u16; 1024],
+    panel: [u16; 384],
+}
+fn put(out: &mut [u16], value: &str) -> usize {
+    let mut n = 0;
+    for c in value.chars() {
+        if n + c.len_utf16() > out.len() {
+            break;
+        }
+        n += c.encode_utf16(&mut out[n..]).len();
+    }
+    n
+}
+#[no_mangle]
+unsafe extern "C" fn rt_config(
+    url: *const c_char,
+    model: *const c_char,
+    format: *const c_char,
+    think: u32,
+    key: *const c_char,
+) -> bool {
+    catch_unwind(|| {
+        if [url,model,format,key].iter().any(|p|p.is_null()){return false}
+        let get=|p| CStr::from_ptr(p).to_str().unwrap_or_default();
+        let Some(handle)=engine() else {return false};
+        let cfg=serde_json::json!({"base_url":get(url),"model":get(model),"api_format":get(format),"reasoning":think!=0,"timeout_ms":if think!=0 {60000}else{15000}});
+        if handle.engine().set_config_json(&cfg.to_string()).is_err(){return false}
+        handle.engine().set_api_key(get(key));
+        true
+    }).unwrap_or(false)
+}
+type Answer = Arc<Mutex<Option<Result<String, i32>>>>;
+struct Editor {
+    line: Line,
+    from: usize,
+    to: usize,
+    scene: usize,
+    cloud: bool,
+    polish: bool,
+    session: Option<Session>,
+    pending: Option<Answer>,
+    translated: Option<String>,
+    error: Option<i32>,
+    selected: Instant,
+    query: Query,
+}
+impl Editor {
+    fn reset_request(&mut self) {
+        self.pending = None;
+        self.translated = None;
+        self.error = None;
+        if let Some(s) = &self.session {
+            s.reset()
+        }
+    }
+    fn accept(&mut self, result: Result<String, i32>) {
+        match result {
+            Ok(pair) => match pair.split_once('\n') {
+                Some((_, t))
+                    if !t.trim().is_empty()
+                        && !t.contains(['\n', '\r'])
+                        && t.encode_utf16().count() <= 1024 =>
+                {
+                    self.translated = Some(t.to_owned());
+                    self.error = None;
+                }
+                _ => self.error = Some(3),
+            },
+            Err(e) => self.error = Some(e),
+        }
+    }
+    fn start(&mut self, again: bool) {
+        if self.pending.is_some() {
+            return;
+        }
+        let Some(s) = &self.session else {
+            self.error = Some(5);
+            return;
+        };
+        if !again {
+            let ok = if self.polish {
+                s.set_polish_source(&self.line.source)
+            } else {
+                s.set_source(&self.line.source, &self.line.readings.join(" "))
+            };
+            if !ok {
+                self.error = Some(5);
+                return;
+            }
+        }
+        self.error = None;
+        let answer = Answer::default();
+        let worker = answer.clone();
+        let done = move |status: i32, text: String| {
+            if let Ok(mut slot) = worker.lock() {
+                *slot = Some(if status == 0 { Ok(text) } else { Err(status) })
+            }
+        };
+        let id = if again {
+            s.regenerate(|_, _| {}, move |r| done(r.status, r.text))
+        } else {
+            s.convert(move |r| done(r.status, r.text))
+        };
+        if id != 0 {
+            self.pending = Some(answer);
+        } else {
+            self.error = Some(5);
+        }
+    }
+    fn step(&mut self, key: u32, extra: &str, r: &mut Reply) -> bool {
+        let mut finish = false;
+        let mut unchanged = false;
+        let mut message = String::new();
+        let direct = self.from == self.to && !self.polish;
+        let mut ready = self.cloud && !direct;
+        if key == POLL {
+            unchanged = true;
+            if let Some(slot) = self.pending.clone() {
+                let answer = slot.lock().ok().and_then(|mut v| v.take());
+                if let Some(a) = answer {
+                    self.pending = None;
+                    self.accept(a);
+                    unchanged = false;
+                }
+            } else if ready
+                && self.line.raw.is_empty()
+                && self.translated.is_none()
+                && !self.line.pasted
+                && self.error.is_none()
+                && self.selected.elapsed().as_millis() >= 500
+            {
+                self.start(false);
+            }
+        } else if key == ORIGINAL || key == 27 {
+            if key == 27
+                && (self.pending.is_some() || self.translated.is_some() || self.error.is_some())
+            {
+                self.reset_request();
+                self.line.pasted = true;
+            } else {
+                self.reset_request();
+                if key == 27 {
+                    self.line.raw.clear();
+                    self.line.choices.clear();
+                    if self.line.source.is_empty() {
+                        finish = true;
+                    } else {
+                        self.line.pasted = true;
+                        finish = true;
+                    }
+                } else {
+                    self.line.choose(None);
+                    finish = true;
+                }
+            }
+        } else if key == 13 {
+            if self.pending.is_some() {
+                unchanged = true;
+            } else if self.translated.is_some() {
+                finish = true;
+            } else {
+                self.line.choose(None);
+                if ready {
+                    self.start(false)
+                } else {
+                    finish = true;
+                }
+            }
+        } else if matches!(key, NEXT | PREV) && self.translated.is_some() {
+            if self.pending.is_none() {
+                if let Some(cached) = self
+                    .session
+                    .as_ref()
+                    .and_then(|s| s.cached_candidate(if key == NEXT { 1 } else { -1 }))
+                {
+                    self.accept(Ok(cached));
+                } else if key == NEXT {
+                    self.start(true);
+                }
+            }
+        } else {
+            let query = self.query;
+            let from = self.from as u32;
+            if matches!(key, TRANSLATE | POLISH) && (!self.cloud || (key == TRANSLATE && direct)) {
+                return false;
+            }
+            if !self.line.input(key, extra, |letters, page| {
+                let Ok(raw) = CString::new(letters) else {
+                    return vec![];
+                };
+                let mut choices = [[0u8; 256]; 5];
+                let n = query(from, raw.as_ptr(), page as u32, choices[0].as_mut_ptr());
+                choices
+                    .iter()
+                    .take(n.min(5) as usize)
+                    .map(|row| {
+                        String::from_utf8_lossy(
+                            &row[..row.iter().position(|v| *v == 0).unwrap_or(row.len())],
+                        )
+                        .into_owned()
+                    })
+                    .collect()
+            }) {
+                return false;
+            }
+            self.reset_request();
+            self.selected = Instant::now();
+            if matches!(key, TRANSLATE | POLISH) {
+                self.polish = key == POLISH;
+                ready = true;
+                self.start(false);
+            } else if self.line.raw.is_empty() && (direct || self.line.source.is_empty()) {
+                finish = true;
+            }
+        }
+        let text = self
+            .translated
+            .clone()
+            .unwrap_or_else(|| self.line.visible());
+        if text.encode_utf16().count() > 1024 {
+            return false;
+        }
+        r.length = put(&mut r.text, &text) as u32;
+        r.finished = finish as u32;
+        if finish {
+            return true;
+        }
+        if unchanged {
+            r.flags |= 2
+        }
+        if !self.line.raw.is_empty() {
+            r.flags |= 4;
+            for (i, c) in self.line.choices.iter().enumerate() {
+                message.push_str(&format!("{} {}    ", i + 1, c));
+            }
+            message.push_str(&format!("Tab  {}", self.line.raw));
+        } else if self.pending.is_some() {
+            r.flags |= 1;
+            message = "正在翻译…    Shift+Enter 上屏原文".into();
+        } else if let Some(e) = self.error {
+            let reason = match e {
+                1 => "网络异常",
+                2 => "请检查 API key",
+                3 => "服务未返回有效结果",
+                _ => "请检查设置或句长",
+            };
+            message = format!("{}    回车重试    Shift+Enter 原文", reason);
+        } else if self.translated.is_some() {
+            message = "回车确认    ↑↓ 换译    Esc 原文".into();
+        } else if ready {
+            if !self.line.pasted {
+                r.flags |= 1;
+            }
+            message = format!(
+                "{}    回车{}    Shift+Enter 原文",
+                ["日常沟通", "游戏用语", "正式场合", "轻松调侃"][self.scene],
+                if self.polish { "润色" } else { "翻译" }
+            );
+        } else {
+            message = "回车上屏    需要翻译可在托盘设置 API key".into();
+        }
+        put(&mut r.panel[..383], &message);
+        true
+    }
+}
+#[no_mangle]
+extern "C" fn rt_create(from: u32, to: u32, scene: u32, cloud: u32, query: Query) -> *mut Editor {
+    catch_unwind(|| {
+        if from >= 4 || to >= 4 || scene >= 4 {
+            return std::ptr::null_mut();
+        }
+        let session = if cloud != 0 {
+            engine().map(|e| Session::new(e.engine_arc()))
+        } else {
+            None
+        };
+        if let Some(s) = &session {
+            s.set_languages(LANG[from as usize], LANG[to as usize]);
+            s.set_scene(SCENES[scene as usize]);
+        }
+        Box::into_raw(Box::new(Editor {
+            line: Line {
+                english: from == 3,
+                ..Line::default()
+            },
+            from: from as usize,
+            to: to as usize,
+            scene: scene as usize,
+            cloud: session.is_some(),
+            polish: false,
+            session,
+            pending: None,
+            translated: None,
+            error: None,
+            selected: Instant::now(),
+            query,
+        }))
+    })
+    .unwrap_or(std::ptr::null_mut())
+}
+#[no_mangle]
+unsafe extern "C" fn rt_drop(p: *mut Editor) {
+    if !p.is_null() {
+        drop(Box::from_raw(p));
+    }
+}
+#[no_mangle]
+unsafe extern "C" fn rt_step(
+    p: *mut Editor,
+    key: u32,
+    data: *const u16,
+    n: u32,
+    out: *mut Reply,
+) -> bool {
+    catch_unwind(AssertUnwindSafe(|| {
+        if p.is_null() || out.is_null() || n > 560 || data.is_null() {
+            return false;
+        }
+        let Ok(text) = String::from_utf16(std::slice::from_raw_parts(data, n as usize)) else {
+            return false;
+        };
+        (*p).step(key, &text, &mut *out)
+    }))
+    .unwrap_or(false)
+}

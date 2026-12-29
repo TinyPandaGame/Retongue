@@ -18,15 +18,15 @@ Get-Verified https://github.com/rime/librime/releases/download/1.17.0/rime-deps-
 Get-Verified https://archives.boost.io/release/1.89.0/source/boost_1_89_0.tar.bz2 boost.tar.bz2 85a33fa22621b4f314f8e85e1a5e2a9363d22e4f4992925d4bb3bc631b5a0c7a
 Push-Location $work
 tar.exe -xf source.tar.gz
-tar.exe -xf deps.7z
-if (!(Test-Path boost_1_89_0/boost/version.hpp)) { tar.exe -xf boost.tar.bz2 boost_1_89_0/boost }
+cmake -E tar xf deps.7z
+if (!(Test-Path boost_1_89_0/boost/version.hpp)) { cmake -E tar xf boost.tar.bz2 boost_1_89_0/boost }
 $src = "$work/librime-1.17.0"
 $env:BOOST_ROOT = "$work/boost_1_89_0"
 $env:RIME_PLUGINS = ''
-cmake -S $src -B build -A x64 "-DCMAKE_PREFIX_PATH=$work" "-DCMAKE_INSTALL_PREFIX=$work/dist" "-DBOOST_ROOT=$env:BOOST_ROOT" "-DCMAKE_CXX_FLAGS=/MP /I$env:BOOST_ROOT" -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DBUILD_SHARED_LIBS=ON -DBUILD_STATIC=ON -DBUILD_TEST=OFF -DENABLE_LOGGING=OFF -DENABLE_EXTERNAL_PLUGINS=OFF
+cmake -S $src -B build -A x64 "-DCMAKE_PREFIX_PATH=$work" "-DCMAKE_INSTALL_PREFIX=$work/dist" "-DBOOST_ROOT=$env:BOOST_ROOT" "-DCMAKE_CXX_FLAGS=/EHsc /MP /I$env:BOOST_ROOT" -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DBUILD_SHARED_LIBS=ON -DBUILD_STATIC=ON -DBUILD_TEST=OFF -DENABLE_LOGGING=OFF -DENABLE_EXTERNAL_PLUGINS=OFF
 cmake --build build --config Release --target rime --parallel 4
 Copy-Item build/bin/Release/rime.dll $stage
-Copy-Item build/src/Release/rime.lib $stage
+Get-ChildItem build -Filter rime.lib -Recurse | Copy-Item -Destination $stage
 Copy-Item "$src/src/rime_api*.h" $stage
 Pop-Location
 git submodule update --init --depth 1 -- Vendor/rime-luna-pinyin Vendor/rime-essay Vendor/rime-prelude Vendor/rime-cantonese
