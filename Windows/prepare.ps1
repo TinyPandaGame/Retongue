@@ -18,6 +18,8 @@ Get-Verified https://github.com/rime/librime/releases/download/1.17.0/rime-deps-
 Get-Verified https://archives.boost.io/release/1.89.0/source/boost_1_89_0.tar.bz2 boost.tar.bz2 85a33fa22621b4f314f8e85e1a5e2a9363d22e4f4992925d4bb3bc631b5a0c7a
 Push-Location $work
 tar.exe -xf source.tar.gz
+Copy-Item "librime-1.17.0/src/rime_api*.h" $stage
+& "$PSScriptRoot/build.cmd" check
 cmake -E tar xf deps.7z
 if (!(Test-Path boost_1_89_0/boost/version.hpp)) { cmake -E tar xf boost.tar.bz2 boost_1_89_0/boost }
 $src = "$work/librime-1.17.0"

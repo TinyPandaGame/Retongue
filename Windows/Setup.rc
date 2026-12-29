@@ -1,7 +1,7 @@
 #ifdef W0_COUNTER
-101 RCDATA "Instrumented.exe"
+101 RCDATA "test.pack"
 #else
-101 RCDATA "Retongue.exe"
+101 RCDATA "runtime.pack"
 #endif
 102 RCDATA "RetongueTSF.dll"
 103 RCDATA "..\\x86\\RetongueTSF.dll"

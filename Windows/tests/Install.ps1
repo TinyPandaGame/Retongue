@@ -17,7 +17,7 @@ function Confirm-Clean {
     if (Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue) { throw 'W0FAIL residual task' }
 }
 Confirm-Clean
-Invoke-Setup '.\x64\Retongue-0.0.4-win-test-W0-x64.exe' '/silent' 1150
+Invoke-Setup '.\x64\Retongue-0.0.4-win-test-x64.exe' '/silent' 1150
 Confirm-Clean
 Invoke-Setup '.\x64\TestSetup.exe' '/silent' 0
 try {

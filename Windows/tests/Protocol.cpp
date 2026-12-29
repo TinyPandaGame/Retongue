@@ -13,11 +13,11 @@ int main(int argc,char**) {
     if (rc) return static_cast<int>(rc);
     r.version=9;
     assert(exchangeLocal(r,reply)==ERROR_REVISION_MISMATCH);
-    r={1,1,2,1,500,1};
+    r={2,1,2,1,500,1};
     assert(exchangeLocal(r,reply)==ERROR_INVALID_DATA);
     r.count=40000;
     assert(exchangeLocal(r,reply)!=0);
-    r={1,1,2,1,'a',1};
+    r={2,1,2,1,'a',1};
     assert(exchangeLocal(r,reply)==0 && reply.length==1);
     auto other=r;
     other.first=3;

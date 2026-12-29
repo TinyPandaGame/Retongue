@@ -75,8 +75,8 @@ void nativeEdit(ITfThreadMgr* mgr,ITfKeystrokeMgr* keys) {
         CHECK(!wcscmp(text,expected));
     };
     press('N',L"n"); press('I',L"ni"); press('H',L"nih"); press('A',L"niha"); press('O',L"nihao");
-    press(VK_SPACE,L"你好（测试）");
-    press(VK_RETURN,L"你好（测试）");
+    press(VK_SPACE,L"你好");
+    press(VK_RETURN,L"你好");
     DestroyWindow(parent);
     puts("W0PASS native RichEdit preedit and commit");
 }
@@ -189,12 +189,12 @@ int main(int argc,char** argv) {
             for (UINT ch : {'I','H','A','O'}) press(a,ch);
             CHECK(a.store->text==L"nihao" && !a.store->ends);
             press(a,VK_SPACE);
-            CHECK(a.store->text==L"你好（测试）");
+            CHECK(a.store->text==L"你好");
             press(a,VK_RETURN);
-            CHECK(a.store->text==L"你好（测试）" && a.store->ends==1);
+            CHECK(a.store->text==L"你好" && a.store->ends==1);
             press(a,'X');
             b.focus(mgr.Get());
-            CHECK(a.store->text==L"你好（测试）x" && a.store->ends==2);
+            CHECK(a.store->text==L"你好x" && a.store->ends==2);
             press(b,'Y');
             a.focus(mgr.Get());
             CHECK(b.store->text==L"y" && b.store->ends==1);
@@ -206,7 +206,7 @@ int main(int argc,char** argv) {
                 us=duration<double,std::micro>(steady_clock::now()-t).count();
             }
             press(a,VK_RETURN);
-            CHECK(a.store->text==L"你好（测试）x"+std::wstring(1000,L'z') && a.store->ends==3);
+            CHECK(a.store->text==L"你好x"+std::wstring(1000,L'z') && a.store->ends==3);
             std::sort(latency.begin(),latency.end());
             printf("W0PASS TSF %zu-bit 1000/1000 median=%.1f us p95=%.1f us\n",
                 sizeof(void*)*8,(latency[499]+latency[500])/2,latency[949]);

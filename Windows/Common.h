@@ -33,7 +33,9 @@ struct Identity {
 };
 constexpr ULONG ping = 0, discard = 1;
 struct Request {
-    ULONG version=1;
+    ULONG version=2;
     LONGLONG first=0, second=0;
     ULONG serial=0, key=ping, count=0;
+    ULONG size=0;
+    wchar_t payload[560]{};
 };

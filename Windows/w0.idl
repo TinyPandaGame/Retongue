@@ -1,15 +1,18 @@
 [
- uuid(b73612b2-ee2d-40cc-ba1a-20bac3d9f382),
- version(1.0), pointer_default(unique)
+ uuid(6c827a05-8455-472a-a5c4-5b5b844eddc0),
+ version(2.0), pointer_default(unique)
 ]
 interface RetongueLocal {
     typedef struct {
         unsigned long length;
         unsigned long finished;
+        unsigned long flags;
         wchar_t text[1024];
+        wchar_t panel[384];
     } W0Reply;
     unsigned long W0Exchange([in] handle_t binding, [in] unsigned long version,
         [in] hyper first, [in] hyper second, [in] unsigned long serial,
         [in] unsigned long key, [in,range(0,1)] unsigned long count,
+        [in,range(0,560)] unsigned long size, [in,size_is(size)] wchar_t* payload,
         [out] W0Reply *reply);
 }

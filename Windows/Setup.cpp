@@ -5,10 +5,11 @@
 extern "C" __declspec(dllimport) LONG NTAPI RtlGetVersion(PRTL_OSVERSIONINFOW);
 #include "Identifiers.h"
 #include "Task.h"
+#include "Payload.h"
 using std::wstring;
 namespace {
 constexpr auto uninstall=L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\RetongueW0";
-constexpr const wchar_t* files[]={L"Retongue.exe",L"RetongueTSF.dll",L"RetongueTSF32.dll",L"LICENSE.ds-input.txt",L"Setup.exe"};
+constexpr const wchar_t* files[]={L"Retongue.exe",L"RetongueTSF.dll",L"RetongueTSF32.dll",L"LICENSE.ds-input.txt",L"Setup.exe",L"rime.dll",L"retongue_typing.dll"};
 wstring dir,self;
 bool pending=false;
 
@@ -82,7 +83,8 @@ bool machine(bool add) {
     } else if (!CreateDirectoryW(folder.c_str(),nullptr)) return false;
     bool ok=true;
     if (add) {
-        for (int i=0;i<4 && ok;++i) ok=extract(i);
+        ok=payload::install(dir);
+        for (int i=1;i<4 && ok;++i) ok=extract(i);
         if (ok) ok=CopyFileW(self.c_str(),(dir+files[4]).c_str(),TRUE)!=FALSE;
     } else ok=tsf(false);
     for (REGSAM view : {KEY_WOW64_64KEY,KEY_WOW64_32KEY}) {
@@ -99,6 +101,7 @@ bool machine(bool add) {
         machine(false);
         return false;
     }
+    for(auto subtree:{L"data",L"licenses"}) if(!payload::removeTree(dir+subtree)) ok=false;
     for (auto file : files) {
         auto path=dir+file;
         bool removed=false;
@@ -136,7 +139,7 @@ bool elevated(bool add) {
 }
 bool install() {
     if (!elevated(true)) return false;
-    if (value(HKEY_CURRENT_USER,uninstall,0,L"DisplayName",L"Retongue 0.0.4 (W0)")
+    if (value(HKEY_CURRENT_USER,uninstall,0,L"DisplayName",L"Retongue 0.0.4 (Windows)")
         && value(HKEY_CURRENT_USER,uninstall,0,L"DisplayVersion",L"0.0.4")
         && value(HKEY_CURRENT_USER,uninstall,0,L"UninstallString",L"\""+dir+files[4]+L"\" /uninstall")
         && enable(true) && startup::configure(dir+files[0],true)) return true;
@@ -178,14 +181,14 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR args,int) try {
     }
     bool uninstalling=wcsstr(args,L"/uninstall")!=nullptr;
     if (show(uninstalling? L"卸载 Retongue 测试版？正在使用的应用会保持打开。":
-            L"安装 Retongue 输入法测试版？\n\n输入 nihao，空格转换，回车确认。此版本不联网。\n安装需要管理员确认，日常运行使用普通用户权限。",
+            L"安装 Retongue 输入法测试版？\n\n本地生成拼音和粤拼词表，安装期间请稍候。未配置云端服务时可以离线打字。\n安装需要管理员确认，日常运行使用普通用户权限。",
             MB_OKCANCEL|MB_ICONQUESTION)!=IDOK) return ERROR_CANCELLED;
     if (!(uninstalling? removeUser():install())) {
         show(L"操作未完成。请检查是否已安装、是否允许管理员确认，以及任务计划程序是否可用。",MB_ICONERROR);
         return 5;
     }
     show(pending? L"已取消注册。部分文件正在使用，重启电脑后将自动删除。":
-        uninstalling ? L"卸载完成。":L"安装完成。按 Win + 空格选择 Retongue。\n如果列表未刷新，请注销 Windows 后重新登录。");
+        uninstalling ? L"卸载完成。":L"安装完成。按 Win + 空格选择 Retongue。点击托盘 R 设置语言和翻译服务。\n如果列表未刷新，请注销 Windows 后重新登录。");
     CoUninitialize();
     return pending ? 3010 : 0;
 } catch (...) { return 6; }

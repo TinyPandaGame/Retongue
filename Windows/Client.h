@@ -6,7 +6,7 @@ extern "C" IMAGE_DOS_HEADER __ImageBase;
 inline ULONG exchangeRaw(handle_t binding, const Request* r, W0Reply* reply) {
     ULONG status=ERROR_INVALID_DATA;
     RpcTryExcept {
-        status=W0Exchange(binding,r->version,r->first,r->second,r->serial,r->key,r->count,reply);
+        status=W0Exchange(binding,r->version,r->first,r->second,r->serial,r->key,r->count,r->size,const_cast<wchar_t*>(r->payload),reply);
     } RpcExcept(RpcExceptionFilter(RpcExceptionCode())) {
         status=RpcExceptionCode();
     } RpcEndExcept
@@ -57,7 +57,7 @@ inline void CALLBACK worker(PTP_CALLBACK_INSTANCE,void* arg) {
     auto* job=static_cast<Call*>(arg);
     W0Reply& out=job->result;
     ULONG rc=exchangeLocal(job->request,out);
-    job->ok=!rc && out.length<=1024 && out.finished<=1 && (out.length || out.finished);
+    job->ok=!rc && out.length<=1024 && out.finished<=1 && out.flags<=15 && out.panel[383]==0 && (out.length || out.finished);
     const bool retry=rc && rc!=ERROR_INVALID_DATA && rc!=ERROR_INVALID_HANDLE
         && !InterlockedCompareExchange(&offline,1,0);
     SetEvent(job->ready);

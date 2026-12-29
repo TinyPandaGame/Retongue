@@ -288,8 +288,8 @@ impl Editor {
             {
                 self.start(false);
             }
-        } else if key == ORIGINAL || key == 27 {
-            if key == 27
+        } else if key == ORIGINAL || key == 27 || (key == 8 && self.translated.is_some()) {
+            if matches!(key, 27 | 8)
                 && (self.pending.is_some() || self.translated.is_some() || self.error.is_some())
             {
                 self.reset_request();
@@ -316,7 +316,7 @@ impl Editor {
             } else if self.translated.is_some() {
                 finish = true;
             } else {
-                self.line.choose(None);
+                self.line.choose(if ready { Some(0) } else { None });
                 if ready {
                     self.start(false)
                 } else {
@@ -403,7 +403,8 @@ impl Editor {
             };
             message = format!("{}    回车重试    Shift+Enter 原文", reason);
         } else if self.translated.is_some() {
-            message = "回车确认    ↑↓ 换译    Esc 原文".into();
+            r.flags |= 8;
+            message = format!("{}    回车确认    ↑↓ 换译    Esc 原文", self.line.source);
         } else if ready {
             if !self.line.pasted {
                 r.flags |= 1;

@@ -1,4 +1,4 @@
-name: Windows W0
+name: Windows Retongue
 on:
   push:
     branches: [windows/w0-tsf]
@@ -39,11 +39,13 @@ jobs:
       - name: Build plugin-free Rime and portable typing engine
         shell: pwsh
         run: .\Windows\prepare.ps1
-      - name: Build and exercise W0
+      - name: Build and exercise IME
         shell: pwsh
         run: |
           .\Windows\build.cmd
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $prep = Start-Process .\Windows\out\x64\Retongue.exe -ArgumentList /prepare -PassThru -Wait
+          if ($prep.ExitCode) { throw "Dictionary preparation $($prep.ExitCode)" }
           $server = Start-Process .\Windows\out\x64\Retongue.exe -PassThru
           try {
             Start-Sleep -Seconds 1
@@ -59,7 +61,7 @@ jobs:
           CERT: ${{ vars.W0_DELIVERY_CERT }}
         shell: pwsh
         run: |
-          $exe = Resolve-Path '.\Windows\out\x64\Retongue-0.0.4-win-test-W0-x64.exe'
+          $exe = Resolve-Path '.\Windows\out\x64\Retongue-0.0.4-win-test-x64.exe'
           $cert = "$env:RUNNER_TEMP\recipient.crt"
           [IO.File]::WriteAllBytes($cert, [Convert]::FromBase64String($env:CERT))
           & "$env:ProgramFiles\Git\usr\bin\openssl.exe" cms -encrypt -binary -aes256 -outform DER -in "$exe" -out "$env:RUNNER_TEMP\w0.cms" "$cert"
@@ -80,5 +82,4 @@ jobs:
           git init -q
           git fetch --depth=1 --no-tags https://github.com/TinyPandaGame/Retongue.git "$GITHUB_SHA"
           git checkout -q --detach FETCH_HEAD
-          g++ -std=c++17 -Wall -Wextra -Werror Windows/tests/CompositionTest.cpp -o "$RUNNER_TEMP/unit"
-          "$RUNNER_TEMP/unit"
+          cargo test --locked --manifest-path Windows/Cargo.toml

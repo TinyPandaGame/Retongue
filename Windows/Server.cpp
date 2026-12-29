@@ -1,5 +1,6 @@
 #include "Common.h"
-#include "Composition.h"
+#include "Settings.h"
+#include "Dictionary.h"
 #include <map>
 #include <tuple>
 #include <mutex>
@@ -8,7 +9,11 @@ namespace {
 Identity owner;
 using Id = std::tuple<ULONG_PTR,LONGLONG,LONGLONG>;
 struct Item {
-    w0::State state;
+    Editor* state=rt_create(settings::current.from,settings::current.to,settings::current.scene,
+                            settings::current.cloud,dictionary::lookup);
+    ~Item(){rt_drop(state);}
+    Item()=default;
+    Item(const Item&)=delete;
     ULONG next=1;
     ULONGLONG touched=GetTickCount64();
 };
@@ -27,7 +32,7 @@ bool authorized(HANDLE binding) {
 }
 }
 extern "C" ULONG W0Exchange(handle_t binding, ULONG version, LONGLONG a, LONGLONG b,
-                             ULONG serial, ULONG key, ULONG count, W0Reply* reply) try {
+                             ULONG serial, ULONG key, ULONG count, ULONG size, wchar_t* payload, W0Reply* reply) try {
 #ifdef W0_COUNTER
     // Only the CI executable has this anonymous-data counter.
     static HANDLE event=CreateEventW(nullptr,TRUE,FALSE,L"Local\\Retongue.W0.CI.Request");
@@ -39,7 +44,8 @@ extern "C" ULONG W0Exchange(handle_t binding, ULONG version, LONGLONG a, LONGLON
     attrs.Flags=RPC_QUERY_CLIENT_PID;
     if (!authorized(binding) || RpcServerInqCallAttributesW(binding,&attrs) || !attrs.ClientPID)
         return ERROR_ACCESS_DENIED;
-    if (version!=1) return ERROR_REVISION_MISMATCH;
+    if (version!=2) return ERROR_REVISION_MISMATCH;
+    if(size>560 || ((size!=0)!=(key==256 || key==261 || key==262)))return ERROR_INVALID_DATA;
     if (!key) return (serial || count || a || b) ? ERROR_INVALID_DATA : ERROR_SUCCESS;
     if (!serial || (!a && !b) || count!=1) return ERROR_INVALID_DATA;
 
@@ -50,20 +56,48 @@ extern "C" ULONG W0Exchange(handle_t binding, ULONG version, LONGLONG a, LONGLON
     auto it=items.find(id);
     if (it==items.end()) return ERROR_INVALID_HANDLE;
     Item& item=it->second;
-    if (item.next!=serial || !item.state.step(key)) {
+    if (item.next!=serial || !rt_step(item.state,key,payload,size,reply)) {
         items.erase(it);
         return ERROR_INVALID_DATA;
     }
     ++item.next;
     item.touched=GetTickCount64();
-    reply->length=static_cast<ULONG>(item.state.text.size());
-    memcpy(reply->text,item.state.text.data(),reply->length*sizeof(wchar_t));
-    reply->finished=item.state.done;
-    if (item.state.done) items.erase(it);
+    if (reply->finished) items.erase(it);
     return ERROR_SUCCESS;
 } catch (...) { return ERROR_NOT_ENOUGH_MEMORY; }
 
-int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) try {
+inline void settings::apply(const Options& o) {
+    std::lock_guard<std::mutex> lock(gate);
+    items.clear();
+    current=o;
+}
+void expire() {
+    std::lock_guard<std::mutex> lock(gate);
+    for(auto it=items.begin();it!=items.end();) {
+        if(GetTickCount64()-it->second.touched>120000) it=items.erase(it);
+        else ++it;
+    }
+}
+#include "Tray.h"
+
+int WINAPI wWinMain(HINSTANCE h,HINSTANCE,PWSTR args,int) try {
+    wchar_t path[MAX_PATH]{};
+    auto n=GetModuleFileNameW(nullptr,path,MAX_PATH);
+    if(!n || n>=MAX_PATH) return 1;
+    auto base=std::wstring(path).substr(0,std::wstring(path).find_last_of(L"\\"));
+    if(!SetCurrentDirectoryW(base.c_str())) return 1;
+    if(!wcscmp(args,L"/prepare")) {
+        if(!dictionary::init("data","data",true)) return 11;
+        char results[5][256]{};
+        bool ok=dictionary::lookup(0,"nihao",0,results[0]) &&
+            dictionary::lookup(1,"ceshi",0,results[0]) && dictionary::lookup(2,"neihou",0,results[0]);
+        dictionary::close();
+        return ok?0:12;
+    }
+    if(!wcscmp(args,L"/settings")) {
+        auto trayWindow=FindWindowW(L"Retongue.Tray.004",L"Retongue");
+        if(trayWindow) {PostMessageW(trayWindow,tray::open,0,0);return 0;}
+    }
     if (!owner.init()) return 1;
     LPWSTR sid{};
     if (!ConvertSidToStringSidW(owner.sid(),&sid)) return 2;
@@ -74,14 +108,9 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) try {
     // The endpoint itself is exclusive. A second launch cannot take it over.
     auto rc=RpcServerUseProtseqEpW(wide(L"ncalrpc"),16,wide(owner.endpoint),acl);
     if (rc) return rc==RPC_S_DUPLICATE_ENDPOINT ? 0 : 4;
-    if (RpcServerRegisterIf3(RetongueLocal_v1_0_s_ifspec,nullptr,nullptr,
+    if(!dictionary::init("data","data",false)) return 10;
+    settings::apply(settings::load());
+    if (RpcServerRegisterIf3(RetongueLocal_v2_0_s_ifspec,nullptr,nullptr,
             RPC_IF_ALLOW_LOCAL_ONLY,16,4096,nullptr,acl) || RpcServerListen(1,16,TRUE)) return 5;
-    for (;;) {
-        Sleep(5000);
-        std::lock_guard<std::mutex> lock(gate);
-        for (auto it=items.begin();it!=items.end();) {
-            if (GetTickCount64()-it->second.touched>120000) it=items.erase(it);
-            else ++it;
-        }
-    }
+    return tray::run(h);
 } catch (...) { return 6; }

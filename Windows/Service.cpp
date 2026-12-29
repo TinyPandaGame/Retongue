@@ -1,6 +1,7 @@
 #include <initializer_list>
 // COM factory adapted from ds-input windows/dllmain.cpp. See LICENSE.ds-input.txt.
 #include "Client.h"
+#include "Panel.h"
 #include "Identifiers.h"
 #include <initguid.h>
 #include <inputscope.h>
@@ -66,6 +67,7 @@ bool safe(ITfContext* ctx,TfEditCookie ec) {
     HWND window{};
     bool nativeEdit=false;
     if (SUCCEEDED(ctx->GetActiveView(&view)) && view && SUCCEEDED(view->GetWnd(&window)) && window) {
+        if(GetPropW(window,L"Retongue.Secret")) return false;
         wchar_t cls[64]{};
         GetClassNameW(window,cls,64);
         nativeEdit=!_wcsicmp(cls,L"Edit") || !_wcsicmp(cls,L"RichEdit20W")
@@ -117,8 +119,46 @@ class Service final : public ITfTextInputProcessorEx, public ITfKeyEventSink,
     ComPtr<ITfContext> context;
     ComPtr<ITfComposition> comp;
     Request request{};
+    Panel panel;
+    ULONG lastFlags{};
+    bool selection=false;
+    bool busy=false;
+    static void panelEvent(void* data,ULONG key) {
+        auto* self=static_cast<Service*>(data);
+        if(!self || self->busy || !self->context || !self->comp || !self->mgr)return;
+        self->AddRef();
+        auto ctx=self->context;
+        ComPtr<ITfDocumentMgr> doc;
+        ComPtr<ITfContext> top;
+        if(FAILED(self->mgr->GetFocus(&doc)) || !doc || FAILED(doc->GetTop(&top)) ||
+            top.Get()!=ctx.Get() || disabled(ctx.Get()) || disabled(self->mgr.Get())) self->finish(false);
+        else {BOOL used=FALSE;self->dispatch(ctx.Get(),key,false,&used);}
+        self->Release();
+    }
+    static bool paste(Request& req) {
+        if(IsClipboardFormatAvailable(CF_HDROP) || !IsClipboardFormatAvailable(CF_UNICODETEXT))return false;
+        for(auto tag:{L"ExcludeClipboardContentFromMonitorProcessing",L"Clipboard Viewer Ignore",L"CanIncludeInClipboardHistory"}){
+            auto id=RegisterClipboardFormatW(tag);
+            if(id && IsClipboardFormatAvailable(id))return false;
+        }
+        if(!OpenClipboard(nullptr))return false;
+        HANDLE data=GetClipboardData(CF_UNICODETEXT);
+        auto p=data?static_cast<const wchar_t*>(GlobalLock(data)):nullptr;
+        bool ok=false;
+        if(p){
+            size_t max=std::min<size_t>(GlobalSize(data)/sizeof(wchar_t),561);
+            size_t n=wcsnlen_s(p,max);
+            if(n>0 && n<max && !wcspbrk(p,L"\t\n\r\u2028\u2029")) {
+                req.size=static_cast<ULONG>(n);memcpy(req.payload,p,n*2);ok=true;
+            }
+            GlobalUnlock(data);
+        }
+        CloseClipboard();
+        return ok;
+    }
 
     void forget(bool notify) {
+        panel.close();lastFlags=0;selection=false;
         Request old=request;
         request={};
         if (notify && old.serial) {
@@ -152,10 +192,23 @@ class Service final : public ITfTextInputProcessorEx, public ITfKeyEventSink,
             memcpy(&request.second,reinterpret_cast<BYTE*>(&id)+8,8);
             request.count=1;
         }
-        ++request.serial;
-        request.key=key;
+        Request wire=request;
+        if(key==256 && !paste(wire)) return false;
+        if(key==261 || key==262) {
+            TF_SELECTION sel{};ULONG n=0;
+            if(FAILED(ctx->GetSelection(ec,TF_DEFAULT_SELECTION,1,&sel,&n)) || !n || !sel.range)return false;
+            ComPtr<ITfRange> range;range.Attach(sel.range);
+            wchar_t text[561]{};
+            if(FAILED(range->GetText(ec,0,text,561,&n)) || !n || n>560)return false;
+            wire.size=n;memcpy(wire.payload,text,n*2);
+            selection=true;
+        }
+        wire.serial=++request.serial;
+        wire.key=key;
         W0Reply reply{};
-        if (!transport::send(request,&reply)) return false;
+        if (!transport::send(wire,&reply)) return false;
+        if (key==260 && !comp) return false;
+        lastFlags=reply.flags;
         if (!comp) {
             ComPtr<ITfInsertAtSelection> insert;
             ComPtr<ITfContextComposition> manager;
@@ -170,16 +223,35 @@ class Service final : public ITfTextInputProcessorEx, public ITfKeyEventSink,
         auto current=comp;
         ComPtr<ITfRange> range;
         if (FAILED(current->GetRange(&range)) || !range) return false;
-        if (key!=VK_RETURN) {
+        const bool write=!(reply.flags&2) && (!selection || (reply.finished && key==VK_RETURN));
+        if (write) {
             if (range->SetText(ec,0,reply.text,static_cast<LONG>(reply.length))!=S_OK) return false;
-            // A store can accept SetText but leave the insertion point empty.
-            // Check our range before collapsing it, without reading the document.
             BOOL empty{};
             if (reply.length && range->IsEmpty(ec,&empty)==S_OK && empty) return false;
         }
-        if (SUCCEEDED(range->Collapse(ec,TF_ANCHOR_END))) {
+        if ((!selection || write) && SUCCEEDED(range->Collapse(ec,TF_ANCHOR_END)) && write) {
             TF_SELECTION sel{range.Get(),{TF_AE_NONE,FALSE}};
             ctx->SetSelection(ec,1,&sel);
+        }
+        if (!reply.finished && comp) {
+            ComPtr<ITfContextView> view;
+            HWND host=GetFocus();RECT rect{};BOOL clipped=FALSE;
+            bool anchored=false;
+            if(SUCCEEDED(ctx->GetActiveView(&view)) && view){
+                auto hr=view->GetTextExt(ec,range.Get(),&rect,&clipped);
+                anchored=SUCCEEDED(hr) && !clipped && rect.bottom>rect.top;
+            }
+            if(!anchored) {
+                POINT pt{};
+                if(GetCaretPos(&pt) && host)ClientToScreen(host,&pt);
+                else GetCursorPos(&pt);
+                rect={pt.x,pt.y,pt.x+1,pt.y+20};
+            }
+            if(selection && (reply.flags&8)){
+                wchar_t preview[384]{};
+                StringCchPrintfW(preview,384,L"回车替换 · Esc 取消    %.*s",static_cast<int>(std::min<ULONG>(reply.length,340)),reply.text);
+                panel.show(host,rect,preview,reply.flags,panelEvent,this);
+            }else panel.show(host,rect,reply.panel,reply.flags,panelEvent,this);
         }
         if (reply.finished && comp) {
             context.Reset();
@@ -205,12 +277,40 @@ class Service final : public ITfTextInputProcessorEx, public ITfKeyEventSink,
         }
         const bool active=context.Get()==ctx && comp;
         if (!test && context && !active) finish();
-        for (int k : {VK_CONTROL,VK_MENU,VK_LWIN,VK_RWIN})
-            if (GetKeyState(k)&0x8000) return S_OK;
+        if (busy || (GetKeyState(VK_LWIN)&0x8000) || (GetKeyState(VK_RWIN)&0x8000)) return S_OK;
+        bool ctrl=(GetKeyState(VK_CONTROL)&0x8000)!=0;
+        bool alt=(GetKeyState(VK_MENU)&0x8000)!=0;
+        bool shift=(GetKeyState(VK_SHIFT)&0x8000)!=0;
         ULONG key=0;
-        if (vk>='A' && vk<='Z') key=static_cast<ULONG>(vk-'A'+'a');
-        else if (active && (vk==VK_RETURN || vk==VK_BACK || vk==VK_SPACE || vk==VK_ESCAPE))
-            key=static_cast<ULONG>(vk);
+        if (ctrl || alt) {
+            if(ctrl && !shift && vk=='V' && (active || alt) && !selection)key=256;
+            else if(ctrl && alt && !shift && !active && (vk=='T'||vk=='P'))key=vk=='T'?261:262;
+            else return S_OK;
+        } else if(active && vk==VK_ESCAPE)key=27;
+        else if(active && vk==VK_RETURN)key=shift?259:13;
+        else if(active && (vk==VK_DOWN || vk==VK_NEXT))key=257;
+        else if(active && (vk==VK_UP || vk==VK_PRIOR))key=258;
+        else if(active && selection){if(!test)finish();return S_OK;}
+        else if(vk>='A' && vk<='Z'){
+            bool upper=shift!=((GetKeyState(VK_CAPITAL)&1)!=0);
+            key=static_cast<ULONG>(vk-'A'+(upper?'A':'a'));
+        } else if(active && vk==VK_TAB && (lastFlags&4)) key=9;
+        else if(active && (vk==VK_SPACE || vk==VK_BACK)) key=static_cast<ULONG>(vk);
+        else if(active && vk>='0' && vk<='9')key=shift?static_cast<ULONG>(")!@#$%^&*("[vk-'0']):static_cast<ULONG>(vk);
+        else if(active) {
+            switch(vk){
+            case VK_OEM_COMMA:key=shift?'<':',';break;
+            case VK_OEM_PERIOD:key=shift?'>':'.';break;
+            case VK_OEM_1:key=shift?':':';';break;
+            case VK_OEM_2:key=shift?'?':'/';break;
+            case VK_OEM_7:key=shift?'"':39;break;
+            case VK_OEM_MINUS:key=shift?'_':'-';break;
+            case VK_OEM_PLUS:key=shift?'+':'=';break;
+            }
+        }
+        return dispatch(ctx,key,test,eaten);
+    }
+    HRESULT dispatch(ITfContext* ctx,ULONG key,bool test,BOOL* eaten) {
         if (!key || !transport::available()) {
             if (!test && !transport::available()) finish(false);
             return S_OK;
@@ -222,7 +322,9 @@ class Service final : public ITfTextInputProcessorEx, public ITfKeyEventSink,
         edit->data=&w;
         edit->action=apply;
         HRESULT result=E_FAIL;
+        busy=true;
         const auto hr=ctx->RequestEditSession(tid,edit.Get(),TF_ES_SYNC|(test? TF_ES_READ:TF_ES_READWRITE),&result);
+        busy=false;
         edit->action=nullptr;
         *eaten=SUCCEEDED(hr) && result==S_OK && w.handled;
         if (!test && !*eaten) finish(!w.secure);
