@@ -61,6 +61,18 @@ impl Line {
         payload: &str,
         mut query: impl FnMut(&str, usize) -> Vec<String>,
     ) -> bool {
+        // Long runs of initials expand combinatorially. Retain the entire
+        // spelling but do not let lookups stall the application's TSF thread.
+        let mut lookup = |raw: &str, page| {
+            if raw.len() > 64
+                || raw
+                    .split(|ch: char| "aeiouvAEIOUV'".contains(ch))
+                    .any(|part| part.len() > 8)
+            {
+                return Vec::new();
+            }
+            query(&raw.to_ascii_lowercase(), page)
+        };
         match key {
             PASTE | TRANSLATE | POLISH => {
                 if !single(payload)
@@ -82,7 +94,7 @@ impl Line {
                 self.choices = if self.raw.is_empty() {
                     vec![]
                 } else {
-                    query(&self.raw.to_ascii_lowercase(), 0)
+                    lookup(&self.raw, 0)
                 };
             }
             UP | DOWN => {
@@ -99,7 +111,7 @@ impl Line {
                     self.page.saturating_sub(1)
                 };
                 if !self.raw.is_empty() && page <= 99 {
-                    let choices = query(&self.raw.to_ascii_lowercase(), page);
+                    let choices = lookup(&self.raw, page);
                     if !choices.is_empty() {
                         self.highlight = 0;
                         self.page = page;
@@ -132,7 +144,7 @@ impl Line {
                         if let Some((i, start)) = mixed::split(&self.raw) {
                             let next = self.raw.split_off(i);
                             if start {
-                                self.choices = query(&self.raw.to_ascii_lowercase(), 0);
+                                self.choices = lookup(&self.raw, 0);
                                 if self.choices.is_empty() {
                                     self.raw.push_str(&next);
                                 } else {
@@ -148,7 +160,7 @@ impl Line {
                     self.highlight = 0;
                     self.page = 0;
                     self.choices = if self.raw.len() <= 64 {
-                        query(&self.raw.to_ascii_lowercase(), 0)
+                        lookup(&self.raw, 0)
                     } else {
                         vec![]
                     };

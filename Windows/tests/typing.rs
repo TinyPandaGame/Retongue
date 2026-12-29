@@ -183,3 +183,20 @@ fn auto_segment_pinyin_english_pinyin() {
     type_text(&mut other, "wozaiyou");
     assert_eq!(other.raw, "wozaiyou");
 }
+#[test]
+fn excessive_abbreviations_stay_editable_without_unbounded_lookups() {
+    let mut s = Line::default();
+    let mut count = 0;
+    for _ in 0..1000 {
+        assert!(s.input('s' as u32, "", |_, _| {
+            count += 1;
+            vec![]
+        }));
+    }
+    assert_eq!(s.visible().len(), 1000);
+    assert!(count <= 8);
+    for k in [8, NEXT, PREV] {
+        assert!(s.input(k, "", |_, _| panic!("unbounded lookup")));
+    }
+    assert_eq!(s.visible().len(), 999);
+}

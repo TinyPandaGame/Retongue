@@ -7,7 +7,10 @@ $keys = @("HKLM:\SOFTWARE\Classes\CLSID\$clsid","HKLM:\SOFTWARE\Classes\WOW6432N
 $task = 'Retongue-W0-' + [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 function Invoke-Setup($exe, $arguments, $expected) {
     $status = (Start-Process $exe -ArgumentList $arguments -Wait -PassThru).ExitCode
-    if ($status -eq 3010) { Get-ChildItem $folder -Name; Get-Process Retongue -ErrorAction SilentlyContinue }
+    if ($status -ne $expected -and (Test-Path $folder)) {
+        Get-ChildItem $folder -Name
+        Get-Process Retongue -ErrorAction SilentlyContinue
+    }
     if ($status -ne $expected) { throw "W0FAIL setup $arguments code $status" }
 }
 function Confirm-Clean {

@@ -102,7 +102,15 @@ bool machine(bool add) {
         machine(false);
         return false;
     }
-    for(auto subtree:{L"data",L"licenses"}) if(!payload::removeTree(dir+subtree)) ok=false;
+    // Task Scheduler may still be releasing the memory-mapped dictionaries.
+    for(auto subtree:{L"data",L"licenses"}) {
+        bool removed=false;
+        for(int retry=0;retry<30;++retry) {
+            if(payload::removeTree(dir+subtree)){removed=true;break;}
+            Sleep(100);
+        }
+        if(!removed) ok=false;
+    }
     for (auto file : files) {
         auto path=dir+file;
         bool removed=false;
