@@ -22,7 +22,32 @@ function Confirm-Clean {
 Confirm-Clean
 Invoke-Setup '.\x64\Retongue-0.0.4-win-test-x64.exe' '/silent' 1150
 Confirm-Clean
+# Never replace a folder without both registrations and a matching user installation.
+New-Item -ItemType Directory $folder | Out-Null
+Set-Content "$folder\keep" 'foreign'
+Invoke-Setup '.\x64\TestSetup.exe' '/silent' 5
+if ((Get-Content "$folder\keep") -ne 'foreign') { throw 'W0FAIL foreign folder' }
+Remove-Item "$folder\keep"
+Remove-Item $folder
+Confirm-Clean
 Invoke-Setup '.\x64\TestSetup.exe' '/silent' 0
+Invoke-Setup '.\x64\TestSetup.exe' '/uninstall /silent' 0
+Confirm-Clean
+Write-Host 'W0PASS foreign folder protected and fresh install/uninstall'
+Invoke-Setup '..\..\legacy\Windows\out\x64\TestSetup.exe' '/silent' 0
+if (Test-Path "$folder\rime.dll") { throw 'W0FAIL expected W0' }
+foreach ($step in 'upgrade','reinstall') {
+    $marker = [guid]::NewGuid().ToString()
+    Set-ItemProperty $keys[2] RetongueTest $marker
+    Invoke-Setup '.\x64\TestSetup.exe' '/silent' 0
+    if ((Get-ItemPropertyValue $keys[2] RetongueTest) -ne $marker) { throw 'W0FAIL lost user registration' }
+    foreach ($file in 'rime.dll','RetongueTSF.dll','RetongueTSF32.dll','retongue_typing.dll','data','licenses') {
+        if (!(Test-Path "$folder\$file")) { throw "W0FAIL missing $file" }
+    }
+    if ((Get-FileHash "$folder\Setup.exe").Hash -ne (Get-FileHash '.\x64\TestSetup.exe').Hash) { throw 'W0FAIL stale uninstaller' }
+    if (Get-Item "$folder.swap-*" -ErrorAction SilentlyContinue) { throw 'W0FAIL leftover swap' }
+    Write-Host "W0PASS $step"
+}
 try {
     foreach ($path in $keys) { if (!(Test-Path $path)) { throw "W0FAIL missing $path" } }
     Start-Sleep -Seconds 2

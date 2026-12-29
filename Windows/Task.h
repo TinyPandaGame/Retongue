@@ -22,6 +22,12 @@ inline std::wstring user() {
     LocalFree(sid);
     return value;
 }
+inline DWORD error=ERROR_GEN_FAILURE;
+inline bool success(HRESULT hr) {
+    if (SUCCEEDED(hr)) return true;
+    error=static_cast<DWORD>(hr);
+    return false;
+}
 inline bool configure(const std::wstring& exe,bool add) {
     auto sid=user();
     if (sid.empty()) return false;
@@ -30,15 +36,15 @@ inline bool configure(const std::wstring& exe,bool add) {
     ComPtr<ITaskService> service;
     ComPtr<ITaskFolder> root;
     ComPtr<IRegisteredTask> task;
-    if (FAILED(CoCreateInstance(CLSID_TaskScheduler,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&service)))
-        || FAILED(service->Connect(none,none,none,none)) || FAILED(service->GetFolder(B(L"\\"),&root))) return false;
+    if (!success(CoCreateInstance(CLSID_TaskScheduler,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&service)))
+        || !success(service->Connect(none,none,none,none)) || !success(service->GetFolder(B(L"\\"),&root))) return false;
     if (!add) {
         auto hr=root->GetTask(name,&task);
         if (hr==HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)) return true;
-        if (FAILED(hr)) return false;
+        if (!success(hr)) return false;
         task->put_Enabled(VARIANT_FALSE);
         task->Stop(0);
-        return SUCCEEDED(root->DeleteTask(name,0));
+        return success(root->DeleteTask(name,0));
     }
     // Periodic recovery covers forced exits not reported as task failures.
     if (exe.find_first_of(L"<>&")!=std::wstring::npos) return false;
@@ -58,7 +64,7 @@ inline bool configure(const std::wstring& exe,bool add) {
     VARIANT account{};
     account.vt=VT_BSTR;
     account.bstrVal=who;
-    return SUCCEEDED(root->RegisterTask(name,B(xml.c_str()),TASK_CREATE,account,none,
-              TASK_LOGON_INTERACTIVE_TOKEN,none,&task)) && SUCCEEDED(task->Run(none,&running));
+    return success(root->RegisterTask(name,B(xml.c_str()),TASK_CREATE_OR_UPDATE,account,none,
+              TASK_LOGON_INTERACTIVE_TOKEN,none,&task)) && success(task->Run(none,&running));
 }
 }

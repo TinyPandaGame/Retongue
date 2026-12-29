@@ -37,6 +37,15 @@ jobs:
           $portable = (Start-Process .\portable.exe -ArgumentList /ci -Wait -PassThru -NoNewWindow).ExitCode
           Write-Host "SDK=$sdk Portable=$portable"
           if ($sdk -ne 0 -or $portable -ne 0) { throw 'Local RPC diagnostic failed' }
+      - name: Build pinned previous installer for upgrade tests
+        shell: pwsh
+        run: |
+          git fetch --no-tags --depth=1 https://github.com/TinyPandaGame/Retongue.git d678d5314299de967cf5866860b09b8fe76ffd47
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git worktree add --detach legacy d678d5314299de967cf5866860b09b8fe76ffd47
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          .\legacy\Windows\build.cmd
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Build plugin-free Rime and portable typing engine
         shell: pwsh
         run: .\Windows\prepare.ps1

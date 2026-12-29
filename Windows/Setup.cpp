@@ -26,13 +26,13 @@ bool supported() {
     return os.wProductType==VER_NT_WORKSTATION && os.dwMajorVersion==10 &&
         (os.dwBuildNumber==19045 || os.dwBuildNumber>=22000);
 }
-bool extract(int i) {
+bool extract(int i,const wstring& dest) {
     auto resource=FindResourceW(nullptr,MAKEINTRESOURCEW(101+i),RT_RCDATA);
     if (!resource) return false;
     auto p=LockResource(LoadResource(nullptr,resource));
     auto n=SizeofResource(nullptr,resource);
     if (!p || !n) return false;
-    HANDLE f=CreateFileW((dir+files[i]).c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,0,nullptr);
+    HANDLE f=CreateFileW((dest+files[i]).c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,0,nullptr);
     if (f==INVALID_HANDLE_VALUE) return false;
     DWORD written{};
     bool ok=WriteFile(f,p,n,&written,nullptr) && n==written;
@@ -76,17 +76,119 @@ bool enable(bool on) {
     return SUCCEEDED(p->EnableLanguageProfile(serviceId,language,profileId,on))
         && SUCCEEDED(p->IsEnabledLanguageProfile(serviceId,language,profileId,&enabled)) && !!enabled==on;
 }
+enum Step : DWORD { access=1, check, prepare, replaceFiles, rollback, scheduler, registration, activation, cleanup };
+Step step=access;
+DWORD errorCode=ERROR_GEN_FAILURE;
+bool fail(Step where,DWORD code=GetLastError()) {
+    step=where;
+    errorCode=code ? code : ERROR_GEN_FAILURE;
+    return false;
+}
+wstring failure() {
+    constexpr LPCWSTR labels[]={L"",L"管理员确认",L"核对旧版安装",L"解压程序和生成词表",L"替换旧版文件",
+        L"还原旧版文件",L"更新启动任务",L"注册输入法",L"启用输入法",L"清理安装文件"};
+    wstring message=wstring(labels[step])+L"失败（错误码 "+std::to_wstring(errorCode)+L"）。";
+    if (step==check) message+=L"\n安装信息不完整或属于其他用户。请使用原安装账户检查已安装的应用。";
+    if (step==replaceFiles) message+=L"\n请保存工作，重启电脑后再运行安装包。";
+    if (step==scheduler) message+=L"\n请检查 Windows 任务计划程序服务。";
+    if (step==access && errorCode==ERROR_CANCELLED) message=L"已取消管理员确认。";
+    return message;
+}
+bool matches(HKEY root,const wstring& key,DWORD flags,LPCWSTR name,const wstring& expected) {
+    wchar_t data[MAX_PATH+64]{};
+    DWORD size=sizeof(data);
+    return RegGetValueW(root,key.c_str(),name,flags|RRF_RT_REG_SZ,nullptr,data,&size)==ERROR_SUCCESS
+        && !_wcsicmp(data,expected.c_str());
+}
+bool installed() {
+    auto attr=GetFileAttributesW(dir.substr(0,dir.size()-1).c_str());
+    auto key=wstring(comKey)+L"\\InprocServer32";
+    return attr!=INVALID_FILE_ATTRIBUTES && (attr&FILE_ATTRIBUTE_DIRECTORY) && !(attr&FILE_ATTRIBUTE_REPARSE_POINT)
+        && matches(HKEY_LOCAL_MACHINE,key,RRF_SUBKEY_WOW6464KEY,nullptr,dir+files[1])
+        && matches(HKEY_LOCAL_MACHINE,key,RRF_SUBKEY_WOW6432KEY,nullptr,dir+files[2]);
+}
+bool unpack(const wstring& dest) {
+    if (!payload::install(dest)) return false;
+    for (int i=1;i<4;++i) if (!extract(i,dest)) return false;
+    return CopyFileW(self.c_str(),(dest+files[4]).c_str(),TRUE)!=FALSE;
+}
+bool moveEntry(const wstring& from,const wstring& to) {
+    for(int attempt=0;attempt<30;++attempt) {
+        if (MoveFileW(from.c_str(),to.c_str())) return true;
+        auto rc=GetLastError();
+        if ((rc!=ERROR_ACCESS_DENIED && rc!=ERROR_SHARING_VIOLATION) || attempt==29) return false;
+        Sleep(100);
+    }
+    return false;
+}
+// Never uninstall the live profile or erase credentials during an upgrade.
+// Only move known entries. Keep rollback files until all new entries are in place.
+bool upgrade() {
+    if (!installed()) return fail(check,ERROR_INVALID_DATA);
+    GUID id{};
+    wchar_t guid[40]{};
+    if (FAILED(CoCreateGuid(&id)) || !StringFromGUID2(id,guid,40)) return fail(prepare,ERROR_GEN_FAILURE);
+    auto root=dir.substr(0,dir.size()-1)+L".swap-"+guid;
+    if (!CreateDirectoryW(root.c_str(),nullptr)) return fail(prepare);
+    auto next=root+L"\\";
+    auto old=next+L"previous\\";
+    if (!CreateDirectoryW((next+L"previous").c_str(),nullptr) || !unpack(next)) {
+        fail(prepare);
+        payload::removeTree(root);
+        return false;
+    }
+    std::vector<wstring> names(std::begin(files),std::end(files));
+    names.emplace_back(L"data");
+    names.emplace_back(L"licenses");
+    struct Move { wstring live,saved,fresh; bool backed=false,placed=false; };
+    std::vector<Move> entries;
+    for (const auto& name:names) entries.push_back({dir+name,old+name,next+name});
+    for (auto& e:entries) {
+        auto attrs=GetFileAttributesW(e.live.c_str());
+        if (attrs!=INVALID_FILE_ATTRIBUTES) {
+            if (attrs&FILE_ATTRIBUTE_REPARSE_POINT) { fail(check,ERROR_INVALID_DATA); break; }
+            if (!moveEntry(e.live,e.saved)) { fail(replaceFiles); break; }
+            e.backed=true;
+        } else if (GetLastError()!=ERROR_FILE_NOT_FOUND) { fail(replaceFiles); break; }
+        if (!moveEntry(e.fresh,e.live)) { fail(replaceFiles); break; }
+        e.placed=true;
+    }
+    if (!entries.back().placed) {
+        bool restored=true;
+        for(auto it=entries.rbegin();it!=entries.rend();++it) {
+            if (it->placed && !moveEntry(it->live,it->fresh)) restored=false;
+            if (it->backed && !moveEntry(it->saved,it->live)) restored=false;
+        }
+        if (!restored) return fail(rollback);
+        payload::removeTree(root);
+        return false;
+    }
+    // An app may still have an old DLL mapped. Never queue deletion of the live path.
+    if (!payload::removeTree(root)) {
+        for(const auto& e:entries) {
+            auto attr=GetFileAttributesW(e.saved.c_str());
+            if (attr==INVALID_FILE_ATTRIBUTES) continue;
+            if (payload::removeTree(e.saved)) continue;
+            if ((attr&FILE_ATTRIBUTE_DIRECTORY) || !MoveFileExW(e.saved.c_str(),nullptr,MOVEFILE_DELAY_UNTIL_REBOOT))
+                return fail(cleanup);
+        }
+        if ((!RemoveDirectoryW((next+L"previous").c_str()) && GetLastError()!=ERROR_FILE_NOT_FOUND &&
+             !MoveFileExW((next+L"previous").c_str(),nullptr,MOVEFILE_DELAY_UNTIL_REBOOT))
+            || !MoveFileExW(root.c_str(),nullptr,MOVEFILE_DELAY_UNTIL_REBOOT)) return fail(cleanup);
+        pending=true;
+    }
+    return true;
+}
 bool machine(bool add) {
     auto folder=dir.substr(0,dir.size()-1);
     if (!add) {
         auto flags=GetFileAttributesW(folder.c_str());
         if (flags==INVALID_FILE_ATTRIBUTES || (flags&FILE_ATTRIBUTE_REPARSE_POINT)) return false;
-    } else if (!CreateDirectoryW(folder.c_str(),nullptr)) return false;
+    } else if (!CreateDirectoryW(folder.c_str(),nullptr)) return fail(check);
     bool ok=true;
     if (add) {
-        ok=payload::install(dir);
-        for (int i=1;i<4 && ok;++i) ok=extract(i);
-        if (ok) ok=CopyFileW(self.c_str(),(dir+files[4]).c_str(),TRUE)!=FALSE;
+        ok=unpack(dir);
+        if (!ok) { fail(prepare); payload::removeTree(folder); return false; }
     } else ok=tsf(false);
     for (REGSAM view : {KEY_WOW64_64KEY,KEY_WOW64_32KEY}) {
         auto sub=wstring(comKey)+L"\\InprocServer32";
@@ -99,6 +201,7 @@ bool machine(bool add) {
     }
     if (add) {
         if (ok && tsf(true)) return true;
+        fail(registration,ERROR_GEN_FAILURE);
         machine(false);
         return false;
     }
@@ -131,34 +234,55 @@ bool machine(bool add) {
     }
     return ok;
 }
-bool elevated(bool add) {
-    if (IsUserAnAdmin()) return machine(add);
+bool elevated(bool add,bool updating=false) {
+    step=add ? registration : cleanup;
+    if (IsUserAnAdmin()) return updating ? upgrade() : machine(add);
     SHELLEXECUTEINFOW info{sizeof(SHELLEXECUTEINFOW)};
     info.fMask=SEE_MASK_NOCLOSEPROCESS;
     info.lpVerb=L"runas"; info.lpFile=self.c_str();
-    info.lpParameters=add ? L"/register" : L"/remove";
+    info.lpParameters=updating ? L"/upgrade" : add ? L"/register" : L"/remove";
     info.nShow=SW_HIDE;
-    if (!ShellExecuteExW(&info) || !info.hProcess) return false;
+    if (!ShellExecuteExW(&info) || !info.hProcess) return fail(access);
     DWORD code=1;
     WaitForSingleObject(info.hProcess,INFINITE);
     GetExitCodeProcess(info.hProcess,&code);
     CloseHandle(info.hProcess);
     pending=code==3010;
-    return pending || !code;
+    if (pending || !code) return true;
+    if ((code>>24)>=access && (code>>24)<=cleanup)
+        return fail(static_cast<Step>(code>>24),code&0xffffff);
+    return fail(access,code);
 }
-bool install() {
-    if (!elevated(true)) return false;
-    if (value(HKEY_CURRENT_USER,uninstall,0,L"DisplayName",L"Retongue 0.0.4 (Windows)")
+bool install(bool updating) {
+    if (updating) {
+        if (!installed() || !matches(HKEY_CURRENT_USER,uninstall,0,L"UninstallString",L"\""+dir+files[4]+L"\" /uninstall"))
+            return fail(check,ERROR_INVALID_DATA);
+        if (!startup::configure(L"",false)) return fail(scheduler,startup::error);
+        if (!elevated(true,true)) {
+            if (step!=rollback && !startup::configure(dir+files[0],true)) return fail(scheduler,startup::error);
+            return false;
+        }
+    } else if (!elevated(true)) return false;
+    bool metadata=value(HKEY_CURRENT_USER,uninstall,0,L"DisplayName",L"Retongue 0.0.4 (Windows)")
         && value(HKEY_CURRENT_USER,uninstall,0,L"DisplayVersion",L"0.0.4")
-        && value(HKEY_CURRENT_USER,uninstall,0,L"UninstallString",L"\""+dir+files[4]+L"\" /uninstall")
-        && enable(true) && startup::configure(dir+files[0],true)) return true;
-    enable(false);
-    startup::configure(L"",false);
-    if (elevated(false)) erase(HKEY_CURRENT_USER,uninstall,0);
+        && value(HKEY_CURRENT_USER,uninstall,0,L"UninstallString",L"\""+dir+files[4]+L"\" /uninstall");
+    bool enabled=enable(true);
+    if (!startup::configure(dir+files[0],true)) fail(scheduler,startup::error);
+    else if (!metadata) fail(registration,ERROR_WRITE_FAULT);
+    else if (!enabled) fail(activation,ERROR_GEN_FAILURE);
+    else return true;
+    if (!updating) {
+        auto where=step;
+        auto code=errorCode;
+        enable(false);
+        startup::configure(L"",false);
+        if (elevated(false)) erase(HKEY_CURRENT_USER,uninstall,0);
+        fail(where,code);
+    }
     return false;
 }
 bool removeUser() {
-    if (!startup::configure(L"",false)) return false;
+    if (!startup::configure(L"",false)) return fail(scheduler,startup::error);
     enable(false);
     if (!elevated(false)) {
         enable(true);
@@ -185,19 +309,25 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR args,int) try {
     auto n=GetModuleFileNameW(nullptr,path,MAX_PATH);
     if (!n || n>=MAX_PATH || FAILED(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED))) return 3;
     self=path;
-    if (!wcscmp(args,L"/register") || !wcscmp(args,L"/remove")) {
-        if (!IsUserAnAdmin() || !machine(!wcscmp(args,L"/register"))) return 4;
+    bool upgrading=!wcscmp(args,L"/upgrade");
+    if (upgrading || !wcscmp(args,L"/register") || !wcscmp(args,L"/remove")) {
+        if (!IsUserAnAdmin()) return ERROR_ACCESS_DENIED;
+        if (!(upgrading ? upgrade() : machine(!wcscmp(args,L"/register"))))
+            return static_cast<int>((step<<24)|(errorCode&0xffffff));
         return pending ? 3010 : 0;
     }
     bool uninstalling=wcsstr(args,L"/uninstall")!=nullptr;
+    bool updating=GetFileAttributesW(dir.substr(0,dir.size()-1).c_str())!=INVALID_FILE_ATTRIBUTES;
     if (show(uninstalling? L"卸载 Retongue 测试版？正在使用的应用会保持打开。":
+            updating ? L"更新 Retongue 输入法？\n\n请先切到其他输入法。安装期间将短暂停止 Retongue 并在本机生成词表。原有设置将保留。" :
             L"安装 Retongue 输入法测试版？\n\n本地生成拼音和粤拼词表，安装期间请稍候。未配置云端服务时可以离线打字。\n安装需要管理员确认，日常运行使用普通用户权限。",
             MB_OKCANCEL|MB_ICONQUESTION)!=IDOK) return ERROR_CANCELLED;
-    if (!(uninstalling? removeUser():install())) {
-        show(L"操作未完成。请检查是否已安装、是否允许管理员确认，以及任务计划程序是否可用。",MB_ICONERROR);
+    if (!(uninstalling? removeUser():install(updating))) {
+        show(failure().c_str(),MB_ICONERROR);
         return 5;
     }
-    show(pending? L"已取消注册。部分文件正在使用，重启电脑后将自动删除。":
+    show(pending? (uninstalling ? L"已取消注册。重启电脑后将删除使用中的文件。" : L"更新完成。请保存工作并重启电脑以加载新版本，清理旧文件。"):
+        updating && !uninstalling ? L"更新完成。请重新打开正在使用输入法的应用，按 Win + 空格选择 Retongue。":
         uninstalling ? L"卸载完成。":L"安装完成。按 Win + 空格选择 Retongue。点击托盘 R 设置语言和翻译服务。\n如果列表未刷新，请注销 Windows 后重新登录。");
     CoUninitialize();
     return pending ? 3010 : 0;
