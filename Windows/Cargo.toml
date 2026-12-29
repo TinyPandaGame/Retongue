@@ -1,0 +1,18 @@
+[package]
+name = "retongue_typing"
+version = "0.0.4"
+edition = "2021"
+publish = false
+autotests = false
+license = "MIT"
+
+[lib]
+path = "typing.rs"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+dsime = { path = "../Core" }
+serde_json = "1"
+
+[profile.release]
+opt-level = 2

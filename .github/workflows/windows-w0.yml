@@ -11,7 +11,7 @@ jobs:
       matrix:
         runner: [windows-2022, windows-2025]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 8
+    timeout-minutes: 25
     steps:
       - name: Fetch only this revision
         shell: pwsh
@@ -36,6 +36,9 @@ jobs:
           $portable = (Start-Process .\portable.exe -ArgumentList /ci -Wait -PassThru -NoNewWindow).ExitCode
           Write-Host "SDK=$sdk Portable=$portable"
           if ($sdk -ne 0 -or $portable -ne 0) { throw 'Local RPC diagnostic failed' }
+      - name: Build plugin-free Rime and portable typing engine
+        shell: pwsh
+        run: .\Windows\prepare.ps1
       - name: Build and exercise W0
         shell: pwsh
         run: |
