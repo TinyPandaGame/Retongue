@@ -16,13 +16,14 @@ wstring dir,self;
 bool pending=false;
 
 // This runs in the installing user's session, never in the elevated worker.
-bool settingsLink(bool add) {
+bool settingsLink(bool add,bool verifyOnly=false) {
     wchar_t programs[MAX_PATH]{};
     if (FAILED(SHGetFolderPathW(nullptr,CSIDL_PROGRAMS|(add?CSIDL_FLAG_CREATE:0),nullptr,0,programs))) return false;
     const auto path=wstring(programs)+L"\\Retongue 设置.lnk";
     const auto server=dir+files[0];
     auto attr=GetFileAttributesW(path.c_str());
     if(attr==INVALID_FILE_ATTRIBUTES) {
+        if(verifyOnly)return false;
         if(GetLastError()!=ERROR_FILE_NOT_FOUND)return false;
         if(!add)return true;
     } else if(attr&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY))return !add;
@@ -32,11 +33,13 @@ bool settingsLink(bool add) {
         || FAILED(link.As(&file)))return false;
     if(attr!=INVALID_FILE_ATTRIBUTES) {
         // Don't overwrite or remove an unrelated shortcut with the same name.
-        wchar_t target[MAX_PATH]{},args[MAX_PATH]{};
+        wchar_t raw[MAX_PATH]{},target[MAX_PATH]{},args[MAX_PATH]{};
         if(FAILED(file->Load(path.c_str(),STGM_READ)) ||
-           FAILED(link->GetPath(target,MAX_PATH,nullptr,SLGP_RAWPATH)) ||
-           FAILED(link->GetArguments(args,MAX_PATH)) ||
-           _wcsicmp(target,server.c_str()) || wcscmp(args,launcher::arguments))return !add;
+           FAILED(link->GetPath(raw,MAX_PATH,nullptr,SLGP_RAWPATH)) ||
+           FAILED(link->GetArguments(args,MAX_PATH)))return !add;
+        auto length=ExpandEnvironmentStringsW(raw,target,MAX_PATH);
+        if(!length || length>MAX_PATH || _wcsicmp(target,server.c_str()) ||
+           wcscmp(args,launcher::arguments))return !add;
         if(add)return true;
         file.Reset();link.Reset();
         if(!DeleteFileW(path.c_str()))return false;
@@ -44,6 +47,7 @@ bool settingsLink(bool add) {
         return true;
     }
     if (FAILED(link->SetPath(server.c_str())) || FAILED(link->SetArguments(launcher::arguments))
+        || FAILED(link->SetWorkingDirectory(dir.substr(0,dir.size()-1).c_str()))
         || FAILED(link->SetDescription(L"设置输入语言、翻译服务和场景"))
         || FAILED(file->Save(path.c_str(),TRUE)))return false;
     SHChangeNotify(SHCNE_CREATE,SHCNF_PATHW,path.c_str(),nullptr);
@@ -355,6 +359,13 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR args,int) try {
     auto n=GetModuleFileNameW(nullptr,path,MAX_PATH);
     if (!n || n>=MAX_PATH || FAILED(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED))) return 3;
     self=path;
+#ifdef W0_TEST_SERVER
+    if(!wcscmp(args,L"/verify-link")) {
+        bool valid=settingsLink(true,true);
+        CoUninitialize();
+        return valid?0:20;
+    }
+#endif
     bool upgrading=!wcscmp(args,L"/upgrade");
     if (upgrading || !wcscmp(args,L"/register") || !wcscmp(args,L"/remove")) {
         if (!IsUserAnAdmin()) return ERROR_ACCESS_DENIED;

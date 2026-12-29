@@ -4,10 +4,9 @@ $folder = "$env:ProgramFiles\RetongueW0"
 $link = Join-Path ([Environment]::GetFolderPath('Programs')) 'Retongue 设置.lnk'
 function Confirm-Link {
     if (!(Test-Path -LiteralPath $link)) { throw 'W0FAIL missing Start menu settings' }
-    $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
-    if ($shortcut.TargetPath -ne "$folder\Retongue.exe" -or $shortcut.Arguments -ne '/settings') {
-        throw 'W0FAIL incorrect settings shortcut'
-    }
+    # Load the actual Unicode link with IShellLinkW, including target and arguments.
+    Invoke-Setup '.\x64\TestSetup.exe' '/verify-link' 0
+    Write-Host 'W0PASS Start link target and arguments'
 }
 Add-Type @'
 using System;
@@ -40,7 +39,11 @@ function Confirm-Settings {
             for ($i=0; $i -lt 100 -and (Get-Process Retongue -ErrorAction SilentlyContinue); ++$i) { Start-Sleep -Milliseconds 100 }
             if (Get-Process Retongue -ErrorAction SilentlyContinue) { throw 'W0FAIL task did not stop' }
         }
-        if ($state -ne 'setup') { Start-Process -FilePath $link }
+        if ($state -ne 'setup') {
+            $start = [Diagnostics.ProcessStartInfo]::new($link)
+            $start.UseShellExecute = $true
+            [void][Diagnostics.Process]::Start($start)
+        }
         for ($i=0; $i -lt 100; ++$i) {
             Start-Sleep -Milliseconds 100
             $w = [SettingsTest]::FindWindow('#32770','Retongue 设置')
@@ -48,6 +51,9 @@ function Confirm-Settings {
         }
         if (![SettingsTest]::IsWindowVisible($w) -or ![SettingsTest]::GetDlgItem($w,204).ToInt64() -or
             ![SettingsTest]::GetDlgItem($w,212).ToInt64()) { throw "W0FAIL settings dialog $state" }
+        [uint32]$ownerId = 0
+        [void][SettingsTest]::GetWindowThreadProcessId($w,[ref]$ownerId)
+        if ((Get-Process -Id $ownerId).Path -ne "$folder\Retongue.exe") { throw 'W0FAIL unexpected settings process' }
         [void][SettingsTest]::PostMessageW($w,0x10,0,0)
         for ($i=0; $i -lt 50 -and [SettingsTest]::IsWindowVisible($w); ++$i) { Start-Sleep -Milliseconds 100 }
         if ([SettingsTest]::IsWindowVisible($w)) { throw 'W0FAIL settings close' }
