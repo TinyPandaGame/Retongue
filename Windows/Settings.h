@@ -1,26 +1,11 @@
 #pragma once
 #include <shellapi.h>
-#include <wincred.h>
+#include "Profiles.h"
 #include <array>
 #include "Runtime.h"
 
 namespace settings {
 using std::wstring;
-constexpr auto path=L"Software\\Retongue\\Windows";
-struct Provider {const wchar_t* name;const wchar_t* url;int format;const wchar_t* models[4];};
-constexpr Provider providers[]={
-    {L"DeepSeek",L"https://api.deepseek.com/v1",0,{L"deepseek-flash",L"deepseek-v4-pro"}},
-    {L"OpenAI",L"https://api.openai.com/v1",0,{L"gpt-4.1-mini",L"gpt-4.1-nano",L"gpt-4.1",L"gpt-5-mini"}},
-    {L"Claude",L"https://api.anthropic.com/v1",2,{L"claude-haiku-4-5",L"claude-sonnet-4-6",L"claude-opus-4-6"}},
-    {L"Gemini",L"https://generativelanguage.googleapis.com/v1beta",3,{L"gemini-3.1-flash-lite",L"gemini-3.5-flash"}},
-    {L"Kimi",L"https://api.moonshot.cn/v1",0,{L"kimi-k3.1-pro",L"kimi-k2.6"}},
-    {L"通义千问",L"https://dashscope.aliyuncs.com/compatible-mode/v1",0,{L"qwen-flash",L"qwen-plus",L"qwen3.5-flash"}},
-    {L"GLM",L"https://open.bigmodel.cn/api/paas/v4",0,{L"glm-4.5-flash",L"glm-4.7-flash",L"glm-5.3-flash"}},
-    {L"豆包",L"https://ark.cn-beijing.volces.com/api/v3",0,{L"doubao-seed-2-0-mini-260428",L"doubao-seed-2-0-lite-260428",L"doubao-seed-2-0-pro-260215"}},
-    {L"硅基流动",L"https://api.siliconflow.cn/v1",0,{L"Qwen/Qwen3.8-27B",L"Qwen/Qwen3.6-27B"}},
-    {L"OpenRouter",L"https://openrouter.ai/api/v1",0,{L"openai/gpt-4.1-mini",L"anthropic/claude-haiku-4.5"}},
-    {L"自定义",L"",0,{L""}}
-};
 constexpr const char* formats[]={"chat","responses","messages","gemini"};
 constexpr const wchar_t* languages[]={L"简体中文",L"繁體中文",L"粤语（香港）",L"English"};
 constexpr const wchar_t* scenes[]={L"日常沟通",L"游戏用语",L"正式场合",L"轻松调侃"};
@@ -31,7 +16,6 @@ struct Options {
 };
 inline Options current;
 inline void apply(const Options& options);
-inline wstring target(unsigned p){return L"Retongue/Windows/"+std::to_wstring(p);}
 inline wstring get(const wstring& field,const wchar_t* fallback) {
     wchar_t value[1024]{};
     DWORD n=sizeof(value);
@@ -58,10 +42,6 @@ inline wstring readKey(const Options& o) {
     }
     return key;
 }
-inline void eraseSettings() {
-    for(unsigned p=0;p<std::size(providers);++p) CredDeleteW(target(p).c_str(),CRED_TYPE_GENERIC,0);
-    RegDeleteTreeW(HKEY_CURRENT_USER,path);
-}
 inline bool saveKey(const Options& o,wstring& key) {
     auto id=target(o.provider),user=account(o);
     if(key.empty()) return CredDeleteW(id.c_str(),CRED_TYPE_GENERIC,0) || GetLastError()==ERROR_NOT_FOUND;
@@ -74,8 +54,10 @@ inline bool saveKey(const Options& o,wstring& key) {
     c.CredentialBlob=reinterpret_cast<BYTE*>(key.data());
     return CredWriteW(&c,0)!=FALSE;
 }
+inline void beforeConfigure();
 inline bool configure(Options& o,const wstring& key) {
     if(o.format>=4 || o.url.size()>450 || o.model.empty()) return false;
+    beforeConfigure();
     auto bytes=utf8(key);
     bool ok=rt_config(utf8(o.url).c_str(),utf8(o.model).c_str(),formats[o.format],o.think,bytes.c_str());
     o.cloud=ok && !bytes.empty();

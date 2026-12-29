@@ -22,6 +22,8 @@ for package in json.load(sys.stdin)["packages"]:
         name = "LICENSE-APACHE" if (root / "LICENSE-APACHE").is_file() else "LICENSE"
     else:
         sys.exit("Review the new license for " + package["name"])
+    if name == "LICENSE" and not (root / name).exists() and (root / "LICENSE.md").is_file():
+        name = "LICENSE.md"
     for notice in [root / name, *sorted(root.glob("NOTICE*"))]:
         groups[notice.read_text(encoding="utf-8").strip()].append(
             package["name"] + " " + package["version"]

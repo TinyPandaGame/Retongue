@@ -19,6 +19,7 @@ jobs:
           git init -q
           git fetch --depth=1 --no-tags https://github.com/TinyPandaGame/Retongue.git "$env:GITHUB_SHA"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git config core.autocrlf false
           git checkout -q --detach FETCH_HEAD
       - name: Windows SDK AppContainer test
         shell: cmd
@@ -81,5 +82,6 @@ jobs:
       - run: |
           git init -q
           git fetch --depth=1 --no-tags https://github.com/TinyPandaGame/Retongue.git "$GITHUB_SHA"
+          git config core.autocrlf false
           git checkout -q --detach FETCH_HEAD
           cargo test --locked --manifest-path Windows/Cargo.toml

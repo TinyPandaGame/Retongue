@@ -5,6 +5,7 @@
 extern "C" __declspec(dllimport) LONG NTAPI RtlGetVersion(PRTL_OSVERSIONINFOW);
 #include "Identifiers.h"
 #include "Task.h"
+#include "Profiles.h"
 #include "Payload.h"
 using std::wstring;
 namespace {
@@ -156,6 +157,7 @@ bool removeUser() {
         startup::configure(dir+files[0],true);
         return false;
     }
+    settings::eraseSettings();
     auto rc=RegDeleteTreeW(HKEY_CURRENT_USER,L"Software\\Microsoft\\CTF\\TIP\\{732AAE7A-D2F6-42A7-A2B5-363DDF2A0E58}");
     return (!rc || rc==ERROR_FILE_NOT_FOUND || rc==ERROR_PATH_NOT_FOUND) && erase(HKEY_CURRENT_USER,uninstall,0);
 }

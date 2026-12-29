@@ -24,7 +24,7 @@ int main(int argc,char**) {
     other.key='b';
     assert(exchangeLocal(other,reply)==0 && reply.length==1 && reply.text[0]=='b');
     r.serial++;
-    r.key=13;
+    r.key=259;
     assert(exchangeLocal(r,reply)==0 && reply.finished && reply.text[0]=='a');
     assert(exchangeLocal(r,reply)!=0);
     other.serial++;

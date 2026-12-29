@@ -56,9 +56,17 @@ extern "C" ULONG W0Exchange(handle_t binding, ULONG version, LONGLONG a, LONGLON
     auto it=items.find(id);
     if (it==items.end()) return ERROR_INVALID_HANDLE;
     Item& item=it->second;
-    if (item.next!=serial || !rt_step(item.state,key,payload,size,reply)) {
+    if (item.next!=serial || !rt_step(item.state,key,size?payload:L"",size,reply)) {
         items.erase(it);
         return ERROR_INVALID_DATA;
+    }
+    if(reply->flags&128u) {
+        reply->flags&=~128u;
+        wchar_t result[1024]{};
+        int n=LCMapStringEx(L"zh-CN",settings::current.to?LCMAP_TRADITIONAL_CHINESE:LCMAP_SIMPLIFIED_CHINESE,
+            reply->text,static_cast<int>(reply->length),result,1024,nullptr,nullptr,0);
+        if(n<=0){items.erase(it);return ERROR_INVALID_DATA;}
+        memcpy(reply->text,result,static_cast<size_t>(n)*2);reply->length=static_cast<ULONG>(n);
     }
     ++item.next;
     item.touched=GetTickCount64();
@@ -66,6 +74,11 @@ extern "C" ULONG W0Exchange(handle_t binding, ULONG version, LONGLONG a, LONGLON
     return ERROR_SUCCESS;
 } catch (...) { return ERROR_NOT_ENOUGH_MEMORY; }
 
+inline void settings::beforeConfigure() {
+    std::lock_guard<std::mutex> lock(gate);
+    items.clear();
+    current.cloud=false;
+}
 inline void settings::apply(const Options& o) {
     std::lock_guard<std::mutex> lock(gate);
     items.clear();

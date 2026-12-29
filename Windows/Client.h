@@ -57,7 +57,7 @@ inline void CALLBACK worker(PTP_CALLBACK_INSTANCE,void* arg) {
     auto* job=static_cast<Call*>(arg);
     W0Reply& out=job->result;
     ULONG rc=exchangeLocal(job->request,out);
-    job->ok=!rc && out.length<=1024 && out.finished<=1 && out.flags<=15 && out.panel[383]==0 && (out.length || out.finished);
+    job->ok=!rc && out.length<=1024 && out.finished<=1 && (out.flags>>4)<5 && out.panel[383]==0 && (out.length || out.finished);
     const bool retry=rc && rc!=ERROR_INVALID_DATA && rc!=ERROR_INVALID_HANDLE
         && !InterlockedCompareExchange(&offline,1,0);
     SetEvent(job->ready);

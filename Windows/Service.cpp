@@ -185,6 +185,15 @@ class Service final : public ITfTextInputProcessorEx, public ITfKeyEventSink,
         }
     }
     bool update(ITfContext* ctx,TfEditCookie ec,ULONG key) {
+        if(selection && comp) {
+            TF_SELECTION sel{}; ULONG n=0;
+            if(ctx->GetSelection(ec,TF_DEFAULT_SELECTION,1,&sel,&n)!=S_OK || n!=1 || !sel.range)return false;
+            ComPtr<ITfRange> current;current.Attach(sel.range);
+            ComPtr<ITfRange> marked; LONG left=1,right=1;
+            if(comp->GetRange(&marked)!=S_OK || !marked ||
+                current->CompareStart(ec,marked.Get(),TF_ANCHOR_START,&left)!=S_OK || left ||
+                current->CompareEnd(ec,marked.Get(),TF_ANCHOR_END,&right)!=S_OK || right)return false;
+        }
         if (!request.serial) {
             GUID id{};
             if (FAILED(CoCreateGuid(&id))) return false;
@@ -286,10 +295,11 @@ class Service final : public ITfTextInputProcessorEx, public ITfKeyEventSink,
             if(ctrl && !shift && vk=='V' && (active || alt) && !selection)key=256;
             else if(ctrl && alt && !shift && !active && (vk=='T'||vk=='P'))key=vk=='T'?261:262;
             else return S_OK;
-        } else if(active && vk==VK_ESCAPE)key=27;
+        } else if(active && selection && vk==VK_ESCAPE){if(!test)finish();*eaten=TRUE;return S_OK;}
+        else if(active && vk==VK_ESCAPE)key=27;
         else if(active && vk==VK_RETURN)key=shift?259:13;
-        else if(active && (vk==VK_DOWN || vk==VK_NEXT))key=257;
-        else if(active && (vk==VK_UP || vk==VK_PRIOR))key=258;
+        else if(active && (vk==VK_DOWN || vk==VK_NEXT))key=(vk==VK_DOWN && (lastFlags&4))?263:257;
+        else if(active && (vk==VK_UP || vk==VK_PRIOR))key=(vk==VK_UP && (lastFlags&4))?264:258;
         else if(active && selection){if(!test)finish();return S_OK;}
         else if(vk>='A' && vk<='Z'){
             bool upper=shift!=((GetKeyState(VK_CAPITAL)&1)!=0);

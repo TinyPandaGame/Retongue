@@ -13,6 +13,7 @@ class Panel {
     Hit hits[8]{};
     unsigned count{};
     int pad=10;
+    ULONG selected=0;
     using Action=void(*)(void*,ULONG);
     Action action{};
     void* target{};
@@ -29,7 +30,7 @@ class Panel {
             for(unsigned i=0;i<p.count;++i){
                 int left=i?p.hits[i-1].edge:p.pad;
                 RECT part{left,0,p.hits[i].edge,r.bottom};
-                bool highlight=p.hits[i].action=='1';
+                bool highlight=p.hits[i].action==static_cast<ULONG>('1')+p.selected;
                 if(highlight){
                     auto gold=CreateSolidBrush(RGB(250,198,99));
                     RECT bg{left-p.pad/2,4,part.right-p.pad/2,r.bottom-4};
@@ -67,7 +68,7 @@ public:
     }
     ~Panel(){close();}
     void show(HWND host,RECT anchor,const wchar_t* line,ULONG flags,Action fn,void* source) {
-        action=fn;target=source;
+        action=fn;target=source;selected=flags>>4;
         if(!window) {
             window=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE|WS_EX_TOPMOST,L"STATIC",L"",
                 WS_POPUP|WS_BORDER|SS_NOTIFY,0,0,1,1,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);

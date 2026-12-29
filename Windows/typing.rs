@@ -10,6 +10,8 @@ const ORIGINAL: u32 = 0x103;
 const POLL: u32 = 0x104;
 const TRANSLATE: u32 = 0x105;
 const POLISH: u32 = 0x106;
+const DOWN: u32 = 263;
+const UP: u32 = 264;
 const LIMIT: usize = 280;
 
 #[derive(Default)]
@@ -20,6 +22,7 @@ struct Line {
     readings: Vec<String>,
     choices: Vec<String>,
     page: usize,
+    highlight: usize,
     pasted: bool,
 }
 fn single(text: &str) -> bool {
@@ -40,6 +43,7 @@ impl Line {
         }
         self.source.push_str(chosen.unwrap_or(&self.raw));
         self.raw.clear();
+        self.highlight = 0;
         self.page = 0;
         self.choices.clear();
     }
@@ -56,7 +60,7 @@ impl Line {
                 {
                     return false;
                 }
-                self.choose(Some(0));
+                self.choose(Some(self.highlight));
                 self.source.push_str(payload);
                 self.pasted = true;
             }
@@ -65,12 +69,20 @@ impl Line {
                     self.source.pop();
                     self.readings.clear();
                 }
+                self.highlight = 0;
                 self.page = 0;
                 self.choices = if self.raw.is_empty() {
                     vec![]
                 } else {
-                    query(&self.raw, 0)
+                    query(&self.raw.to_ascii_lowercase(), 0)
                 };
+            }
+            UP | DOWN => {
+                let count = self.choices.len();
+                if count > 0 {
+                    self.highlight =
+                        (self.highlight + if key == DOWN { 1 } else { count - 1 }) % count;
+                }
             }
             NEXT | PREV => {
                 let page = if key == NEXT {
@@ -79,15 +91,16 @@ impl Line {
                     self.page.saturating_sub(1)
                 };
                 if !self.raw.is_empty() && page <= 99 {
-                    let choices = query(&self.raw, page);
+                    let choices = query(&self.raw.to_ascii_lowercase(), page);
                     if !choices.is_empty() {
+                        self.highlight = 0;
                         self.page = page;
                         self.choices = choices;
                     }
                 }
             }
             9 | 13 | ORIGINAL => self.choose(None),
-            32 if !self.raw.is_empty() => self.choose(Some(0)),
+            32 if !self.raw.is_empty() => self.choose(Some(self.highlight)),
             49..=53 if !self.raw.is_empty() => {
                 let n = (key - 49) as usize;
                 if n < self.choices.len() {
@@ -106,6 +119,7 @@ impl Line {
                     && (ch.is_ascii_alphabetic() || (ch == '\'' && !self.raw.is_empty()))
                 {
                     self.raw.push(ch);
+                    self.highlight = 0;
                     self.page = 0;
                     self.choices = if self.raw.len() <= 64 {
                         query(&self.raw.to_ascii_lowercase(), 0)
@@ -113,7 +127,7 @@ impl Line {
                         vec![]
                     };
                 } else {
-                    self.choose(Some(0));
+                    self.choose(Some(self.highlight));
                     self.source.push(if self.english {
                         ch
                     } else {
@@ -269,7 +283,8 @@ impl Editor {
         let mut unchanged = false;
         let mut message = String::new();
         let direct = self.from == self.to && !self.polish;
-        let mut ready = self.cloud && !direct;
+        let local = self.from < 2 && self.to < 2 && !direct && !self.polish && key != POLISH;
+        let mut ready = self.cloud && !direct && !local;
         if key == POLL {
             unchanged = true;
             if let Some(slot) = self.pending.clone() {
@@ -316,7 +331,7 @@ impl Editor {
             } else if self.translated.is_some() {
                 finish = true;
             } else {
-                self.line.choose(if ready { Some(0) } else { None });
+                self.line.choose(Some(self.line.highlight));
                 if ready {
                     self.start(false)
                 } else {
@@ -338,7 +353,9 @@ impl Editor {
         } else {
             let query = self.query;
             let from = self.from as u32;
-            if matches!(key, TRANSLATE | POLISH) && (!self.cloud || (key == TRANSLATE && direct)) {
+            if matches!(key, TRANSLATE | POLISH)
+                && ((!self.cloud && !local) || (key == TRANSLATE && direct))
+            {
                 return false;
             }
             if !self.line.input(key, extra, |letters, page| {
@@ -364,8 +381,10 @@ impl Editor {
             self.selected = Instant::now();
             if matches!(key, TRANSLATE | POLISH) {
                 self.polish = key == POLISH;
-                ready = true;
-                self.start(false);
+                if !local {
+                    ready = true;
+                    self.start(false);
+                }
             } else if self.line.raw.is_empty() && (direct || self.line.source.is_empty()) {
                 finish = true;
             }
@@ -379,6 +398,9 @@ impl Editor {
         }
         r.length = put(&mut r.text, &text) as u32;
         r.finished = finish as u32;
+        if local && self.line.raw.is_empty() && r.length > 0 && !matches!(key, ORIGINAL | 27) {
+            r.flags |= 128;
+        }
         if finish {
             return true;
         }
@@ -386,7 +408,7 @@ impl Editor {
             r.flags |= 2
         }
         if !self.line.raw.is_empty() {
-            r.flags |= 4;
+            r.flags |= 4 | ((self.line.highlight as u32) << 4);
             for (i, c) in self.line.choices.iter().enumerate() {
                 message.push_str(&format!("{} {}    ", i + 1, c));
             }
@@ -405,6 +427,9 @@ impl Editor {
         } else if self.translated.is_some() {
             r.flags |= 8;
             message = format!("{}    回车确认    ↑↓ 换译    Esc 原文", self.line.source);
+        } else if local {
+            r.flags |= 8;
+            message = format!("{}    回车确认    Shift+Enter 原文", self.line.source);
         } else if ready {
             if !self.line.pasted {
                 r.flags |= 1;

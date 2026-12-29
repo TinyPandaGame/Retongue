@@ -135,6 +135,7 @@ int main(int argc,char** argv) {
         puts("W0PASS ignored write returned to host");
         a.store->ignoreWrite=false;
         press(a,'B');
+        press(a,VK_TAB);
         press(a,VK_RETURN);
         CHECK(a.store->text==L"b");
     } else if (argc>1 && !strcmp(argv[1],"missing")) {
@@ -152,6 +153,7 @@ int main(int argc,char** argv) {
         CHECK(WaitForSingleObject(signal,100)==WAIT_TIMEOUT);
         a.focus(mgr.Get());
         press(a,'N');
+        press(a,VK_TAB);
         press(a,VK_RETURN);
         CHECK(a.store->text==L"n");
         CHECK(WaitForSingleObject(signal,100)==WAIT_OBJECT_0);
@@ -182,6 +184,7 @@ int main(int argc,char** argv) {
             CHECK(getchar()!=EOF);
             b.focus(mgr.Get());
             press(b,'A');
+            press(b,VK_TAB);
             press(b,VK_RETURN);
             CHECK(b.store->text==L"a");
             puts("W0PASS restart and passthrough");

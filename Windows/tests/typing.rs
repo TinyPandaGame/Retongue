@@ -51,3 +51,88 @@ fn ordinary_english_and_explicit_commit() {
     assert_eq!(s.visible(), "Hello World!");
     assert!(s.choices.is_empty());
 }
+
+extern "C" fn query(_: u32, p: *const c_char, page: u32, out: *mut u8) -> u32 {
+    let input = unsafe { CStr::from_ptr(p) }.to_str().unwrap();
+    let candidates = words(input, page as usize);
+    for (i, word) in candidates.iter().enumerate() {
+        unsafe {
+            std::ptr::copy_nonoverlapping(word.as_ptr(), out.add(i * 256), word.len());
+        }
+    }
+    candidates.len() as u32
+}
+fn editor(target: u32) -> Box<Editor> {
+    unsafe { Box::from_raw(rt_create(0, target, 0, 0, query)) }
+}
+fn press(e: &mut Editor, key: u32, payload: &str) -> Reply {
+    let mut out: Reply = unsafe { std::mem::zeroed() };
+    assert!(e.step(key, payload, &mut out));
+    out
+}
+fn text(r: &Reply) -> String {
+    String::from_utf16(&r.text[..r.length as usize]).unwrap()
+}
+#[test]
+fn offline_commit_english_and_insert() {
+    let mut e = editor(3);
+    for k in b"nihao GitHub\t" {
+        press(&mut e, *k as u32, "");
+    }
+    let r = press(&mut e, PASTE, "TinyBox");
+    assert_eq!(r.flags & 1, 0);
+    for k in b"ceshi " {
+        press(&mut e, *k as u32, "");
+    }
+    let done = press(&mut e, 13, "");
+    assert_eq!(done.finished, 1);
+    assert_eq!(text(&done), "你好GitHubTinyBox测试");
+    let mut direct = editor(0);
+    for k in b"nihao" {
+        press(&mut direct, *k as u32, "");
+    }
+    let chosen = press(&mut direct, 32, "");
+    assert_eq!(text(&chosen), "你好");
+    assert_eq!(chosen.finished, 1);
+}
+#[test]
+fn stale_callback_cannot_modify_edited_line() {
+    let mut e = editor(3);
+    type_text(&mut e.line, "nihao ");
+    let stale = Answer::default();
+    e.pending = Some(stale.clone());
+    press(&mut e, 'c' as u32, "");
+    *stale.lock().unwrap() = Some(Ok("你好\nHello".into()));
+    assert_eq!(text(&press(&mut e, POLL, "")), "你好c");
+    assert!(e.translated.is_none());
+}
+#[test]
+fn preview_and_original() {
+    let mut e = editor(3);
+    type_text(&mut e.line, "nihao ");
+    e.pending = Some(Arc::new(Mutex::new(Some(Ok("你好\nHello".into())))));
+    let preview = press(&mut e, POLL, "");
+    assert_eq!(text(&preview), "Hello");
+    assert_eq!(preview.finished, 0);
+    assert_eq!(text(&press(&mut e, ORIGINAL, "")), "你好");
+}
+#[test]
+fn return_chooses_current_word_and_offline_hant_conversion() {
+    let mut e = editor(3);
+    type_text(&mut e.line, "nihao");
+    assert_eq!(text(&press(&mut e, 13, "")), "你好");
+}
+#[test]
+fn moving_highlight_changes_the_word() {
+    let mut e = editor(3);
+    type_text(&mut e.line, "nihao");
+    assert_eq!(press(&mut e, 263, "").flags >> 4, 1);
+    assert_eq!(text(&press(&mut e, 32, "")), "拟好");
+}
+#[test]
+fn traditional_uses_local_conversion_only() {
+    let mut e = editor(1);
+    type_text(&mut e.line, "ceshi");
+    assert_eq!(press(&mut e, 32, "").flags, 128 | 8);
+    assert_eq!(press(&mut e, 13, "").flags, 128);
+}
