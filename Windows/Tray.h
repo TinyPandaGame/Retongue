@@ -6,33 +6,22 @@ namespace tray {
 inline NOTIFYICONDATAW icon{};
 inline UINT taskbar{};
 inline TrayRegistration registration;
-inline HICON makeIcon() {
-    HDC dc=CreateCompatibleDC(nullptr);
-    BITMAPINFO info{};
-    info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
-    info.bmiHeader.biWidth=32;info.bmiHeader.biHeight=-32;info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;
-    void* pixels{};
-    auto image=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&pixels,nullptr,0);
-    if(!image || !dc || !pixels){if(image)DeleteObject(image);if(dc)DeleteDC(dc);return nullptr;}
-    auto old=SelectObject(dc,image);
-    RECT rect{0,0,32,32};
-    auto bg=CreateSolidBrush(RGB(251,196,93));FillRect(dc,&rect,bg);DeleteObject(bg);
-    auto font=CreateFontW(-30,0,0,0,FW_HEAVY,TRUE,FALSE,FALSE,DEFAULT_CHARSET,0,0,ANTIALIASED_QUALITY,0,L"Segoe UI");
-    auto saved=SelectObject(dc,font);
-    SetTextColor(dc,RGB(57,37,23));SetBkMode(dc,TRANSPARENT);
-    DrawTextW(dc,L"R",1,&rect,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
-    GdiFlush();
-    for(int i=0;i<1024;i++) static_cast<DWORD*>(pixels)[i]|=0xff000000;
-    SelectObject(dc,saved);SelectObject(dc,old);DeleteObject(font);DeleteDC(dc);
-    BYTE bits[128]{};
-    auto mask=CreateBitmap(32,32,1,1,bits);
-    ICONINFO ii{TRUE,0,0,mask,image};
-    auto result=CreateIconIndirect(&ii);
-    DeleteObject(mask);DeleteObject(image);
-    return result;
-}
 inline void ensureIcon() {
-    if(!icon.hIcon)icon.hIcon=makeIcon();
+    static int pixels=0;
+    auto shell=FindWindowW(L"Shell_TrayWnd",nullptr);
+    UINT dpi=shell?GetDpiForWindow(shell):GetDpiForSystem();
+    int size=GetSystemMetricsForDpi(SM_CXSMICON,dpi);
+    if(size!=pixels || !icon.hIcon) {
+        if(auto next=brand::icon(size)) {
+            auto previous=icon.hIcon;
+            icon.hIcon=next;
+            pixels=size;
+            if(previous) {
+                if(!Shell_NotifyIconW(NIM_MODIFY,&icon))registration.reset();
+                DestroyIcon(previous);
+            }
+        }
+    }
     if(icon.hIcon)registration.ensure([]{return Shell_NotifyIconW(NIM_ADD,&icon);},
                                       []{return Shell_NotifyIconW(NIM_MODIFY,&icon);});
 }
@@ -64,9 +53,10 @@ inline LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp) try {
             DestroyMenu(menu);
         }
         if(id==1) {
-            auto draft=settings::current.styles;
-            if(DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(200),nullptr,settings::dialog,
-                            reinterpret_cast<LPARAM>(&draft))==-1)
+            settings::DialogDraft draft{settings::current.styles};
+            const auto result=DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(200),nullptr,settings::dialog,
+                                              reinterpret_cast<LPARAM>(&draft));
+            if(result==-1)
                 MessageBoxW(nullptr,L"无法打开设置，请重新安装 Retongue。",L"Retongue",MB_ICONERROR);
         }
         else if(id) {
