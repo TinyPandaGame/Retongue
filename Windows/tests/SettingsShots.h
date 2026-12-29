@@ -42,18 +42,35 @@ inline bool hasContent(const BYTE* pixels,int width,int height) {
     }
     return false;
 }
+
+constexpr LPARAM fullPrint=PRF_NONCLIENT|PRF_CLIENT|PRF_ERASEBKGND|PRF_CHILDREN;
+
+inline bool printClient(HWND w,HDC dc) {
+    // WM_PRINT places children relative to the frame even when PRF_NONCLIENT is omitted.
+    int saved=SaveDC(dc);
+    if(!saved)return false;
+    SendMessageW(w,WM_PRINT,reinterpret_cast<WPARAM>(dc),PRF_CLIENT|PRF_ERASEBKGND);
+    RestoreDC(dc,saved);
+    HWND first=GetWindow(w,GW_CHILD);
+    if(!first)return false;
+    for(HWND child=GetWindow(first,GW_HWNDLAST);child;child=GetWindow(child,GW_HWNDPREV)) {
+        if(!IsWindowVisible(child))continue;
+        RECT bounds{};
+        if(!GetWindowRect(child,&bounds))return false;
+        MapWindowPoints(nullptr,w,reinterpret_cast<POINT*>(&bounds),2);
+        saved=SaveDC(dc);
+        if(!saved)return false;
+        IntersectClipRect(dc,bounds.left,bounds.top,bounds.right,bounds.bottom);
+        SetViewportOrgEx(dc,bounds.left,bounds.top,nullptr);
+        SendMessageW(child,WM_PRINT,reinterpret_cast<WPARAM>(dc),fullPrint);
+        RestoreDC(dc,saved);
+    }
+    return true;
 }
 
-// Test dialogs only. Never read the desktop or a different process's window.
-inline bool captureSettings(HWND w,const wchar_t* name) {
-    if(!name || !*name || wcspbrk(name,L"/\\:") ||
-       GetWindowThreadProcessId(w,nullptr)!=GetCurrentThreadId()) return false;
-    HWND key=GetDlgItem(w,210);
-    if(key && GetWindowTextLengthW(key) && !SendMessageW(key,EM_GETPASSWORDCHAR,0,0)) return false;
-    if(!CreateDirectoryW(L"shots",nullptr) && GetLastError()!=ERROR_ALREADY_EXISTS) return false;
-    const auto path=std::wstring(L"shots\\")+name+L".png";
+inline bool render(HWND w,const std::wstring& path,bool frame) {
     RECT r{};
-    if(!GetClientRect(w,&r)) return false;
+    if(!(frame?GetWindowRect(w,&r):GetClientRect(w,&r))) return false;
     const int width=r.right-r.left,height=r.bottom-r.top;
     if(width<64 || height<64 || width>4096 || height>4096) return false;
     BITMAPINFO info{};
@@ -72,10 +89,11 @@ inline bool captureSettings(HWND w,const wchar_t* name) {
         auto pixels=static_cast<BYTE*>(bits);
         // Render directly to the DIB. The CI desktop can be smaller than the dialog.
         PatBlt(dc,0,0,width,height,WHITENESS);
-        SendMessageW(w,WM_PRINT,reinterpret_cast<WPARAM>(dc),
-                     PRF_CLIENT|PRF_ERASEBKGND|PRF_CHILDREN);
+        bool rendered=true;
+        if(frame)SendMessageW(w,WM_PRINT,reinterpret_cast<WPARAM>(dc),fullPrint);
+        else rendered=printClient(w,dc);
         GdiFlush();
-        if(settingsShots::hasContent(pixels,width,height)) {
+        if(rendered && hasContent(pixels,width,height)) {
             // GDI leaves the alpha byte undefined. The captured window is opaque.
             for(int i=3;i<width*height*4;i+=4) pixels[i]=255;
             HRESULT init=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
@@ -88,4 +106,18 @@ inline bool captureSettings(HWND w,const wchar_t* name) {
     if(image) DeleteObject(image);
     DeleteDC(dc);
     return ok;
+}
+}
+
+// Test dialogs only. Never read the desktop or a different process's window.
+inline bool captureSettings(HWND w,const wchar_t* name) {
+    if(!name || !*name || wcspbrk(name,L"/\\:") ||
+       GetWindowThreadProcessId(w,nullptr)!=GetCurrentThreadId()) return false;
+    HWND key=GetDlgItem(w,210);
+    if(key && GetWindowTextLengthW(key) && !SendMessageW(key,EM_GETPASSWORDCHAR,0,0)) return false;
+    if(!CreateDirectoryW(L"shots",nullptr) && GetLastError()!=ERROR_ALREADY_EXISTS) return false;
+    const auto path=std::wstring(L"shots\\")+name;
+    bool client=settingsShots::render(w,path+L".png",false);
+    bool frame=settingsShots::render(w,path+L"-frame.png",true);
+    return client || frame;
 }
