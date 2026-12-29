@@ -53,6 +53,18 @@ bool preview() {
     HWND w=CreateDialogParamW(nullptr,MAKEINTRESOURCEW(200),nullptr,dialog,reinterpret_cast<LPARAM>(&draft));
     if(!w)return false;
     ShowWindow(w,SW_SHOW);
+    MSG right{};
+    right.hwnd=GetDlgItem(w,204);
+    right.message=WM_KEYDOWN;
+    right.wParam=VK_RIGHT;
+    SetFocus(right.hwnd);
+    if(!IsDialogMessageW(w,&right) || selectedScene(w)!=1 || field(w,224)!=descriptions[1])return false;
+    draft.styles[0]=L"fixture";
+    SendDlgItemMessageW(w,204,BM_CLICK,0,0);
+    if(field(w,224)!=L"使用自己的风格说明")return false;
+    draft.styles[0].clear();
+    describe(w,draft.styles);
+    SetFocus(GetDlgItem(w,201));
     for(int scale:{100,125,150,200}) {
         view::layout(w,MulDiv(96,scale,100),false);
         if(!captureSettings(w,(L"settings-"+std::to_wstring(scale)).c_str()))return false;
@@ -61,6 +73,11 @@ bool preview() {
     if(!captureSettings(w,L"system-colors"))return false;
     view::layout(w,96,false);
     select(w,206,10);fill(w,profile(10));
+    view::layout(w,144,false);
+    RECT frame{};
+    GetWindowRect(w,&frame);
+    if(frame.bottom-frame.top>MulDiv(672,144,96))return false;
+    view::layout(w,96,false);
     SetDlgItemTextW(w,208,L"https://example.com/v1");
     SetDlgItemTextW(w,209,L"test-model");
     SendDlgItemMessageW(w,205,BM_CLICK,0,0);

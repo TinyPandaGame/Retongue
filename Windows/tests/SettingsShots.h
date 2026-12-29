@@ -30,7 +30,7 @@ inline bool save(const wchar_t* path,UINT width,UINT height,BYTE* pixels) {
         && SUCCEEDED(frame->Commit()) && SUCCEEDED(encoder->Commit());
 }
 
-// A non-empty title bar alone is not evidence that the controls were rendered.
+// Reject blank images, including an unpainted background.
 inline bool hasContent(const BYTE* pixels,int width,int height) {
     int edges=0;
     for(int y=height/5;y<height*9/10;++y) {
@@ -53,7 +53,7 @@ inline bool captureSettings(HWND w,const wchar_t* name) {
     if(!CreateDirectoryW(L"shots",nullptr) && GetLastError()!=ERROR_ALREADY_EXISTS) return false;
     const auto path=std::wstring(L"shots\\")+name+L".png";
     RECT r{};
-    if(!GetWindowRect(w,&r)) return false;
+    if(!GetClientRect(w,&r)) return false;
     const int width=r.right-r.left,height=r.bottom-r.top;
     if(width<64 || height<64 || width>4096 || height>4096) return false;
     BITMAPINFO info{};
@@ -70,16 +70,11 @@ inline bool captureSettings(HWND w,const wchar_t* name) {
     bool ok=false;
     if(previous && bits) {
         auto pixels=static_cast<BYTE*>(bits);
-        RedrawWindow(w,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_ERASE|RDW_UPDATENOW);
+        // Render directly to the DIB. The CI desktop can be smaller than the dialog.
         PatBlt(dc,0,0,width,height,WHITENESS);
-        BOOL printed=PrintWindow(w,dc,PW_RENDERFULLCONTENT);
+        SendMessageW(w,WM_PRINT,reinterpret_cast<WPARAM>(dc),
+                     PRF_CLIENT|PRF_ERASEBKGND|PRF_CHILDREN);
         GdiFlush();
-        if(!printed || !settingsShots::hasContent(pixels,width,height)) {
-            PatBlt(dc,0,0,width,height,WHITENESS);
-            SendMessageW(w,WM_PRINT,reinterpret_cast<WPARAM>(dc),
-                         PRF_NONCLIENT|PRF_CLIENT|PRF_ERASEBKGND|PRF_CHILDREN);
-            GdiFlush();
-        }
         if(settingsShots::hasContent(pixels,width,height)) {
             // GDI leaves the alpha byte undefined. The captured window is opaque.
             for(int i=3;i<width*height*4;i+=4) pixels[i]=255;

@@ -49,11 +49,12 @@ if "%1"=="x64" (
   %cpp% ..\..\Pack.cpp cabinet.lib /Fe:Pack.exe || exit /b 1
   Pack.exe Retongue.exe runtime.pack || exit /b 1
   rc /nologo /fo Setup.res ..\..\Setup.rc || exit /b 1
-  %cpp% ..\..\Setup.cpp Setup.res Brand.res %libs% taskschd.lib ntdll.lib /Fe:Retongue-0.0.4-win-test-x64.exe /link /subsystem:windows || exit /b 1
+  %cpp% ..\..\Setup.cpp Setup.res Brand.res %libs% taskschd.lib ntdll.lib /Fe:Retongue-0.0.4-win-test-x64.exe /link /subsystem:windows /MANIFEST:EMBED || exit /b 1
   %cpp% /DW0_COUNTER ..\..\Server.cpp /DRIME_IMPORTS Settings.res Brand.res w0_s.obj retongue_typing.dll.lib rime.lib %libs% taskschd.lib /Fe:Instrumented.exe /link /subsystem:windows %ui% || exit /b 1
   Pack.exe Instrumented.exe test.pack || exit /b 1
   rc /nologo /d W0_COUNTER /fo Setup.res ..\..\Setup.rc || exit /b 1
-  %cpp% /DW0_TEST_SERVER ..\..\Setup.cpp Setup.res Brand.res %libs% taskschd.lib ntdll.lib /Fe:TestSetup.exe /link /subsystem:windows || exit /b 1
+  %cpp% /DW0_TEST_SERVER ..\..\Setup.cpp Setup.res Brand.res %libs% taskschd.lib ntdll.lib /Fe:TestSetup.exe /link /subsystem:windows /MANIFEST:EMBED || exit /b 1
+  Brand.exe manifests || exit /b 1
 )
 popd
 exit /b 0

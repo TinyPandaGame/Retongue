@@ -7,8 +7,35 @@
 using Microsoft::WRL::ComPtr;
 
 #define CHECK(x) do { if(!(x)) { std::printf("Brand check failed at line %d\n",__LINE__); return 1; } } while(false)
+BOOL CALLBACK countManifest(HMODULE,LPCWSTR,LPWSTR,LONG_PTR count) {
+    ++*reinterpret_cast<int*>(count);
+    return TRUE;
+}
+
+bool manifest(LPCWSTR file,bool perMonitor) {
+    HMODULE image=LoadLibraryExW(file,nullptr,LOAD_LIBRARY_AS_DATAFILE|LOAD_LIBRARY_AS_IMAGE_RESOURCE);
+    if(!image)return false;
+    int count=0;
+    EnumResourceNamesW(image,RT_MANIFEST,countManifest,reinterpret_cast<LONG_PTR>(&count));
+    auto info=FindResourceW(image,MAKEINTRESOURCEW(1),RT_MANIFEST);
+    auto bytes=info?static_cast<const char*>(LockResource(LoadResource(image,info))):nullptr;
+    std::string xml=bytes?std::string(bytes,SizeofResource(image,info)):std::string{};
+    FreeLibrary(image);
+    return count==1 && xml.find("Microsoft.Windows.Common-Controls")!=std::string::npos &&
+           xml.find("6.0.0.0")!=std::string::npos && xml.find("asInvoker")!=std::string::npos &&
+           (xml.find("PerMonitorV2")!=std::string::npos)==perMonitor;
+}
+
 int wmain(int argc,wchar_t** argv) {
     CHECK(argc==2 && SUCCEEDED(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED)));
+    if(!wcscmp(argv[1],L"manifests")) {
+        CHECK(manifest(L"Retongue-0.0.4-win-test-x64.exe",false));
+        CHECK(manifest(L"TestSetup.exe",false));
+        CHECK(manifest(L"Retongue.exe",true));
+        CHECK(manifest(L"Instrumented.exe",true));
+        puts("W0PASS embedded manifests, common controls, elevation and DPI");
+        return 0;
+    }
     ComPtr<ITfCategoryMgr> mgr;
     ComPtr<IEnumGUID> categories;
     CHECK(SUCCEEDED(CoCreateInstance(CLSID_TF_CategoryMgr,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&mgr))));
