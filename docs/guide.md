@@ -1,8 +1,8 @@
 <img align="right" width="72" src="assets/icon.png" alt="Retongue">
 
-# Retongue 使用指南
+# Retongue macOS 使用指南
 
-[返回首页](../README.md) · [下载 0.0.4 通用安装包](https://github.com/TinyPandaGame/Retongue/releases/download/v0.0.4/Retongue-0.0.4-macOS-universal.dmg) · [下载使用说明 PDF](https://github.com/TinyPandaGame/Retongue/releases/download/v0.0.4/Retongue-0.0.4-Guide.pdf)
+[返回首页](../README.md) · [Windows 使用指南](https://github.com/TinyPandaGame/Retongue/blob/windows-v0.0.4/Windows/README.md) · [下载 0.0.4 通用安装包](https://github.com/TinyPandaGame/Retongue/releases/download/v0.0.4/Retongue-0.0.4-macOS-universal.dmg) · [下载使用说明 PDF](https://github.com/TinyPandaGame/Retongue/releases/download/v0.0.4/Retongue-0.0.4-Guide.pdf)
 
 Retongue 是适用于 Apple 芯片和 Intel Mac 的通用输入法，构建目标为 macOS 13 及以上。在当前输入框里打完整句，确认后再上屏。
 
