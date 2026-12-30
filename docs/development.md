@@ -1,5 +1,7 @@
 # 从源码构建 Retongue
 
+Windows 0.0.4 的源码和构建步骤见 [Windows 构建和测试](https://github.com/TinyPandaGame/Retongue/blob/windows-v0.0.4/Windows/README.md#构建和测试)。以下是 macOS 版的开发与打包步骤。
+
 [返回首页](../README.md) · [使用指南](guide.md) · [翻译核心](../Core/README.md)
 
 ## 安装到当前用户

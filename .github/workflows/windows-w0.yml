@@ -1,7 +1,7 @@
 name: Windows Retongue
 on:
   push:
-    branches: [windows/w0-tsf, windows/settings-brand]
+    branches: [windows/w0-tsf, windows/settings-brand, 'windows/release-*']
 permissions:
   contents: read
 jobs:
@@ -49,20 +49,26 @@ jobs:
       - name: Build plugin-free Rime and portable typing engine
         shell: pwsh
         run: .\Windows\prepare.ps1
-      - name: Rebuild the last complete test version with the same runtime
+      - name: Rebuild both upgrade baselines with the same runtime
         shell: pwsh
         run: |
-          $base = '1ec76288d8047e034b6e446df183e8ca2534d01e'
-          git fetch --no-tags --depth=1 https://github.com/TinyPandaGame/Retongue.git $base
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          git worktree add --detach previous $base
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $dest = New-Item -ItemType Directory -Force previous\Windows\out\x64
-          foreach ($file in 'rime_api*.h','rime.lib','rime.dll','retongue_typing.dll*','data','licenses') {
-            Copy-Item ".\Windows\out\x64\$file" $dest -Recurse
+          $baselines = @{
+            previous = '1ec76288d8047e034b6e446df183e8ca2534d01e'
+            branded = '555a389000957b69d14f919679b279d711155021'
           }
-          .\previous\Windows\build.cmd
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($tree in $baselines.Keys) {
+            $base = $baselines[$tree]
+            git fetch --no-tags --depth=1 https://github.com/TinyPandaGame/Retongue.git $base
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            git worktree add --detach $tree $base
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $dest = New-Item -ItemType Directory -Force $tree\Windows\out\x64
+            foreach ($file in 'rime_api*.h','rime.lib','rime.dll','retongue_typing.dll*','data','licenses') {
+              Copy-Item ".\Windows\out\x64\$file" $dest -Recurse
+            }
+            & ".\$tree\Windows\build.cmd"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
       - name: Build and exercise IME
         shell: pwsh
         run: |
@@ -91,7 +97,7 @@ jobs:
           CERT: ${{ vars.W0_DELIVERY_CERT }}
         shell: pwsh
         run: |
-          $exe = Resolve-Path '.\Windows\out\x64\Retongue-0.0.4-win-test-x64.exe'
+          $exe = Resolve-Path '.\Windows\out\x64\Retongue-0.0.4-Windows-x64.exe'
           $cert = "$env:RUNNER_TEMP\recipient.crt"
           [IO.File]::WriteAllBytes($cert, [Convert]::FromBase64String($env:CERT))
           & "$env:ProgramFiles\Git\usr\bin\openssl.exe" cms -encrypt -binary -aes256 -outform DER -in "$exe" -out "$env:RUNNER_TEMP\w0.cms" "$cert"

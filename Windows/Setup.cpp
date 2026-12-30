@@ -389,7 +389,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR args,int) try {
         box.cbSize=sizeof(box);
         box.hInstance=GetModuleHandleW(nullptr);
         box.lpszText=text;
-        box.lpszCaption=L"Retongue 0.0.4 · Windows 测试版";
+        box.lpszCaption=L"Retongue 0.0.4 · Windows";
         box.dwStyle=(mode & ~MB_ICONMASK)|MB_USERICON;
         box.lpszIcon=MAKEINTRESOURCEW(IDI_RETONGUE);
         return MessageBoxIndirectW(&box);
@@ -421,9 +421,9 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR args,int) try {
     }
     bool uninstalling=wcsstr(args,L"/uninstall")!=nullptr;
     bool updating=GetFileAttributesW(dir.substr(0,dir.size()-1).c_str())!=INVALID_FILE_ATTRIBUTES;
-    if (show(uninstalling? L"卸载 Retongue 测试版？正在使用的应用会保持打开。":
+    if (show(uninstalling? L"卸载 Retongue 输入法？正在使用的应用会保持打开。":
             updating ? L"更新 Retongue 输入法？\n\n请先切到其他输入法。安装期间将短暂停止 Retongue 并在本机生成词表。原有设置将保留。" :
-            L"安装 Retongue 输入法测试版？\n\n本地生成拼音和粤拼词表，安装期间请稍候。未配置云端服务时可以离线打字。\n安装需要管理员确认，日常运行使用普通用户权限。",
+            L"安装 Retongue 输入法？\n\n本地生成拼音和粤拼词表，安装期间请稍候。未配置云端服务时可以离线打字。\n安装需要管理员确认，日常运行使用普通用户权限。",
             MB_OKCANCEL|MB_ICONQUESTION)!=IDOK) return ERROR_CANCELLED;
     if (!(uninstalling? removeUser():install(updating))) {
         show(failure().c_str(),MB_ICONERROR);
