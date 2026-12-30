@@ -4,13 +4,28 @@
 #include <array>
 #include <algorithm>
 #include "Runtime.h"
+#include "SettingsView.h"
 
 namespace settings {
 using std::wstring;
 constexpr const char* formats[]={"chat","responses","messages","gemini"};
 constexpr const wchar_t* languages[]={L"简体中文",L"繁體中文",L"粤语（香港）",L"English"};
 constexpr const wchar_t* scenes[]={L"日常沟通",L"游戏用语",L"正式场合",L"轻松调侃"};
+constexpr int sceneIds[]={204,213,214,215};
+constexpr const wchar_t* descriptions[]={
+    L"通用自然意译，保留原来的语气",L"界面简洁地道，对白贴合角色和情绪",
+    L"措辞严谨，适合邮件和商务沟通",L"用俚语和反讽，保留原文的粗口和玩笑尺度"
+};
+inline unsigned selectedScene(HWND w) {
+    for(unsigned i=0;i<std::size(sceneIds);++i)
+        if(IsDlgButtonChecked(w,sceneIds[i])==BST_CHECKED)return i;
+    return 0;
+}
 using Styles=std::array<wstring,std::size(scenes)>;
+inline void describe(HWND w,const Styles& styles) {
+    auto scene=selectedScene(w);
+    SetDlgItemTextW(w,224,styles[scene].empty()?descriptions[scene]:L"使用自己的风格说明");
+}
 struct Options {
     Styles styles;
     unsigned from=0,to=3,scene=0,provider=0,format=0;
@@ -92,7 +107,7 @@ inline Options load() {
 }
 inline void mask(HWND w,bool hide) {
     SendDlgItemMessageW(w,210,EM_SETPASSWORDCHAR,hide?0x25cf:0,0);
-    SetDlgItemTextW(w,211,hide?L"显示":L"隐藏");
+    SetDlgItemTextW(w,211,hide?L"显示 API key":L"隐藏 API key");
     InvalidateRect(GetDlgItem(w,210),nullptr,TRUE);
 }
 inline void select(HWND w,int id,unsigned value){SendDlgItemMessageW(w,id,CB_SETCURSEL,value,0);}
@@ -100,7 +115,7 @@ inline unsigned choice(HWND w,int id){return static_cast<unsigned>(SendDlgItemMe
 inline void add(HWND w,int id,LPCWSTR s){SendDlgItemMessageW(w,id,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(s));}
 inline void fill(HWND w,const Options& o) {
     mask(w,true);
-    EnableWindow(GetDlgItem(w,207),o.provider==10);
+    view::addressLayout(w,o.provider==10);
     SendDlgItemMessageW(w,208,EM_SETREADONLY,o.provider!=10,0);
     SetDlgItemTextW(w,208,o.url.c_str());
     select(w,207,o.format);
@@ -137,6 +152,7 @@ inline void updateSceneControls(HWND w,const wstring& original) {
     EnableWindow(GetDlgItem(w,302),text!=original);
 }
 inline INT_PTR CALLBACK editScene(HWND w,UINT msg,WPARAM wp,LPARAM lp) try {
+    if(auto handled=view::style(w,msg,wp,lp,true)) return handled;
     if(msg==WM_INITDIALOG) {
         SetWindowLongPtrW(w,DWLP_USER,lp);
         auto& d=*reinterpret_cast<SceneDraft*>(lp);
@@ -171,22 +187,29 @@ inline INT_PTR CALLBACK editScene(HWND w,UINT msg,WPARAM wp,LPARAM lp) try {
     return TRUE;
 } catch(...) {return FALSE;}
 
+struct DialogDraft {
+    Styles styles;
+};
 inline HWND window{};
 inline INT_PTR CALLBACK dialog(HWND w,UINT msg,WPARAM wp,LPARAM lp) try {
     if(msg==WM_NCDESTROY) window=nullptr;
+    if(auto handled=view::style(w,msg,wp,lp,false)) return handled;
     if(msg==WM_INITDIALOG) {window=w;SetWindowLongPtrW(w,DWLP_USER,lp);}
-    auto styles=reinterpret_cast<Styles*>(GetWindowLongPtrW(w,DWLP_USER));
-    if(!styles) return FALSE;
+    auto draft=reinterpret_cast<DialogDraft*>(GetWindowLongPtrW(w,DWLP_USER));
+    if(!draft) return FALSE;
     if(msg==WM_INITDIALOG) {
         for(auto l:languages){add(w,201,l);add(w,202,l);}
-        for(auto name:scenes) add(w,204,name);
         for(auto& p:providers) add(w,206,p.name);
         for(auto f:{L"Chat",L"Responses",L"Messages",L"Gemini"}) add(w,207,f);
         select(w,201,current.from); select(w,202,current.to);
-        select(w,204,current.scene);select(w,206,current.provider);
+        CheckDlgButton(w,sceneIds[current.scene],BST_CHECKED);
+        describe(w,draft->styles);
+        select(w,206,current.provider);
+        SendDlgItemMessageW(w,210,EM_SETCUEBANNER,TRUE,reinterpret_cast<LPARAM>(L"粘贴你的 API key"));
         SendDlgItemMessageW(w,210,EM_SETLIMITTEXT,1200,0);
         SetPropW(GetDlgItem(w,210),L"Retongue.Secret",reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(1)));
         fill(w,current);
+        view::status(w);
         return TRUE;
     }
     if(msg==WM_ACTIVATE && LOWORD(wp)==WA_INACTIVE) mask(w,true);
@@ -194,13 +217,21 @@ inline INT_PTR CALLBACK dialog(HWND w,UINT msg,WPARAM wp,LPARAM lp) try {
     if(msg!=WM_COMMAND) return FALSE;
     unsigned id=LOWORD(wp),action=HIWORD(wp);
     if(id==IDCANCEL){EndDialog(w,0);return TRUE;}
+    if(id==210 && action==EN_CHANGE){view::status(w);return TRUE;}
+    for(int radio:sceneIds) if(id==static_cast<unsigned>(radio) && action==BN_CLICKED) {
+        describe(w,draft->styles);
+        return TRUE;
+    }
     if(id==212) {
-        auto i=choice(w,204);
+        auto i=selectedScene(w);
         wchar_t preset[501]{};
-        if(i>=styles->size() || !rt_scene_preset(i,preset,std::size(preset))) return TRUE;
-        SceneDraft d{i,preset,(*styles)[i]};
+        if(i>=draft->styles.size() || !rt_scene_preset(i,preset,std::size(preset))) return TRUE;
+        SceneDraft d{i,preset,draft->styles[i]};
         if(DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(300),w,editScene,
-                          reinterpret_cast<LPARAM>(&d))==IDOK) (*styles)[i]=d.edited;
+                          reinterpret_cast<LPARAM>(&d))==IDOK) {
+            draft->styles[i]=d.edited;
+            describe(w,draft->styles);
+        }
         return TRUE;
     }
     if(id==203){auto old=choice(w,201); select(w,201,choice(w,202));select(w,202,old);return TRUE;}
@@ -213,8 +244,8 @@ inline INT_PTR CALLBACK dialog(HWND w,UINT msg,WPARAM wp,LPARAM lp) try {
     if(id==211){mask(w,!SendDlgItemMessageW(w,210,EM_GETPASSWORDCHAR,0,0));return TRUE;}
     if(id!=IDOK)return FALSE;
     Options o;
-    o.styles=*styles;
-    o.from=choice(w,201);o.to=choice(w,202);o.scene=choice(w,204);
+    o.styles=draft->styles;
+    o.from=choice(w,201);o.to=choice(w,202);o.scene=selectedScene(w);
     o.provider=choice(w,206); o.format=choice(w,207); o.think=IsDlgButtonChecked(w,205)==BST_CHECKED;
     o.url=field(w,208); o.model=field(w,209);
     auto key=field(w,210);

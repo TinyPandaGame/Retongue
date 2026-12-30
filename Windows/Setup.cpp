@@ -4,6 +4,8 @@
 #include <winternl.h>
 extern "C" __declspec(dllimport) LONG NTAPI RtlGetVersion(PRTL_OSVERSIONINFOW);
 #include "Identifiers.h"
+#include "Brand.h"
+#pragma comment(linker, "/manifestdependency:\"type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
 #include "Task.h"
 #include "SettingsLauncher.h"
 #include "Profiles.h"
@@ -40,24 +42,33 @@ bool settingsLink(bool add,bool verifyOnly=false) {
         auto length=ExpandEnvironmentStringsW(raw,target,MAX_PATH);
         if(!length || length>MAX_PATH || _wcsicmp(target,server.c_str()) ||
            wcscmp(args,launcher::arguments))return !add;
-        if(add)return true;
-        file.Reset();link.Reset();
-        if(!DeleteFileW(path.c_str()))return false;
-        SHChangeNotify(SHCNE_DELETE,SHCNF_PATHW,path.c_str(),nullptr);
-        return true;
+        if(verifyOnly) {
+            int index=-1;
+            return SUCCEEDED(link->GetIconLocation(raw,MAX_PATH,&index)) && !index &&
+                ExpandEnvironmentStringsW(raw,target,MAX_PATH) && !_wcsicmp(target,server.c_str());
+        }
+        if(!add) {
+            file.Reset();link.Reset();
+            if(!DeleteFileW(path.c_str()))return false;
+            SHChangeNotify(SHCNE_DELETE,SHCNF_PATHW,path.c_str(),nullptr);
+            return true;
+        }
     }
     if (FAILED(link->SetPath(server.c_str())) || FAILED(link->SetArguments(launcher::arguments))
         || FAILED(link->SetWorkingDirectory(dir.substr(0,dir.size()-1).c_str()))
+        || FAILED(link->SetIconLocation(server.c_str(),0))
         || FAILED(link->SetDescription(L"设置输入语言、翻译服务和场景"))
         || FAILED(file->Save(path.c_str(),TRUE)))return false;
-    SHChangeNotify(SHCNE_CREATE,SHCNF_PATHW,path.c_str(),nullptr);
+    SHChangeNotify(attr==INVALID_FILE_ATTRIBUTES?SHCNE_CREATE:SHCNE_UPDATEITEM,SHCNF_PATHW,path.c_str(),nullptr);
     return true;
 }
 INT_PTR CALLBACK finishDialog(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
     if(msg==WM_INITDIALOG) {
+        brand::windowIcons(w,GetDpiForWindow(w));
         SetDlgItemTextW(w,106,reinterpret_cast<LPCWSTR>(lp));
         return TRUE;
     }
+    if(msg==WM_DESTROY)brand::release(w);
     if(msg==WM_CLOSE || (msg==WM_COMMAND && LOWORD(wp)==IDCANCEL)) {EndDialog(w,IDCANCEL);return TRUE;}
     if(msg==WM_COMMAND && LOWORD(wp)==IDOK) {EndDialog(w,IDOK);return TRUE;}
     return FALSE;
@@ -100,18 +111,23 @@ bool erase(HKEY root,const wstring& path,REGSAM view) {
     auto rc=RegDeleteKeyExW(root,path.c_str(),view,0);
     return rc==ERROR_SUCCESS || rc==ERROR_FILE_NOT_FOUND || rc==ERROR_PATH_NOT_FOUND;
 }
-bool tsf(bool add) {
+bool tsf(bool add,bool branded=true) {
+    const auto icon=branded?dir+files[1]:wstring{};
     ComPtr<ITfInputProcessorProfiles> p;
     ComPtr<ITfCategoryMgr> c;
     if (FAILED(CoCreateInstance(CLSID_TF_InputProcessorProfiles,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&p)))
         || FAILED(CoCreateInstance(CLSID_TF_CategoryMgr,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&c)))) return false;
     if (add && (FAILED(p->Register(serviceId)) ||
-        FAILED(p->AddLanguageProfile(serviceId,language,profileId,L"Retongue",8,L"",0,0)))) return false;
+        FAILED(p->AddLanguageProfile(serviceId,language,profileId,L"Retongue",8,icon.c_str(),
+                                     static_cast<ULONG>(icon.size()),branded?static_cast<ULONG>(-IDI_RETONGUE):0)))) return false;
     bool ok=true;
     for (auto cat : {&GUID_TFCAT_TIP_KEYBOARD,&GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT}) {
         auto hr=add ? c->RegisterCategory(serviceId,*cat,serviceId) : c->UnregisterCategory(serviceId,*cat,serviceId);
         if (FAILED(hr)) ok=false;
     }
+    auto tray=add && branded ? c->RegisterCategory(serviceId,GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT,serviceId)
+                             : c->UnregisterCategory(serviceId,GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT,serviceId);
+    if(FAILED(tray)) ok=false;
     if (!add) {
         p->RemoveLanguageProfile(serviceId,language,profileId);
         if (FAILED(p->Unregister(serviceId))) ok=false;
@@ -172,6 +188,9 @@ bool moveEntry(const wstring& from,const wstring& to) {
 }
 // Never uninstall the live profile or erase credentials during an upgrade.
 // Only move known entries. Keep rollback files until all new entries are in place.
+#ifdef W0_TEST_SERVER
+bool failProfile=false;
+#endif
 bool upgrade() {
     if (!installed()) return fail(check,ERROR_INVALID_DATA);
     GUID id{};
@@ -202,12 +221,30 @@ bool upgrade() {
         if (!moveEntry(e.fresh,e.live)) { fail(replaceFiles); break; }
         e.placed=true;
     }
-    if (!entries.back().placed) {
+    // W0 and the previous full build registered an empty icon and no tray capability.
+    // Inspect the backup as data only. An old DLL can still be mapped by a host.
+    bool replaced=entries.back().placed;
+    bool wasBranded=false;
+    bool registered=false;
+    if(replaced) {
+        auto prior=LoadLibraryExW((old+files[1]).c_str(),nullptr,LOAD_LIBRARY_AS_DATAFILE|LOAD_LIBRARY_AS_IMAGE_RESOURCE);
+        if(prior) {
+            wasBranded=FindResourceW(prior,MAKEINTRESOURCEW(IDI_RETONGUE),RT_GROUP_ICON)!=nullptr;
+            FreeLibrary(prior);
+            registered=tsf(true);
+#ifdef W0_TEST_SERVER
+            if(failProfile)registered=false;
+#endif
+        } else replaced=false;
+        if(!registered)fail(registration,ERROR_WRITE_FAULT);
+    }
+    if (!registered) {
         bool restored=true;
         for(auto it=entries.rbegin();it!=entries.rend();++it) {
             if (it->placed && !moveEntry(it->live,it->fresh)) restored=false;
             if (it->backed && !moveEntry(it->saved,it->live)) restored=false;
         }
+        if (restored && replaced) restored=tsf(true,wasBranded);
         if (!restored) return fail(rollback);
         payload::removeTree(root);
         return false;
@@ -347,7 +384,15 @@ bool removeUser() {
 int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR args,int) try {
     bool quiet=wcsstr(args,L"/silent")!=nullptr;
     auto show=[quiet](LPCWSTR text,UINT mode=MB_OK|MB_ICONINFORMATION) {
-        return quiet ? IDOK : MessageBoxW(nullptr,text,L"Retongue 0.0.4 · Windows 测试版",mode);
+        if(quiet)return IDOK;
+        MSGBOXPARAMSW box{};
+        box.cbSize=sizeof(box);
+        box.hInstance=GetModuleHandleW(nullptr);
+        box.lpszText=text;
+        box.lpszCaption=L"Retongue 0.0.4 · Windows 测试版";
+        box.dwStyle=(mode & ~MB_ICONMASK)|MB_USERICON;
+        box.lpszIcon=MAKEINTRESOURCEW(IDI_RETONGUE);
+        return MessageBoxIndirectW(&box);
     };
     if (!supported()) {
         show(L"仅支持 x64 电脑上的 Windows 10 22H2 和 Windows 11。此系统不受支持，未安装文件。",MB_ICONWARNING);
@@ -360,6 +405,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR args,int) try {
     if (!n || n>=MAX_PATH || FAILED(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED))) return 3;
     self=path;
 #ifdef W0_TEST_SERVER
+    failProfile=wcsstr(args,L"/fail-profile")!=nullptr;
     if(!wcscmp(args,L"/verify-link")) {
         bool valid=settingsLink(true,true);
         CoUninitialize();
@@ -389,7 +435,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR args,int) try {
         wstring text=updating?L"更新完成。原有设置已保留。":L"安装完成。可以直接离线打字。";
         if(pending)text+=L"请保存工作并重启电脑以加载新版本。";
         else if(updating)text+=L"请重新打开正在使用输入法的应用。";
-        text+=L"\n按 Win + 空格选择 Retongue。";
+        text+=L"\n按 Win + 空格选择 Retongue。如果图标没更新，请注销一次。";
         text+=linked?L"\n\n以后可在开始菜单打开「Retongue 设置」，选择语言、翻译服务和场景。":
                      L"\n\n未能添加开始菜单入口。可在此打开设置，或稍后重新运行安装程序修复。";
         if(!quiet) {

@@ -1,7 +1,7 @@
 name: Windows Retongue
 on:
   push:
-    branches: [windows/w0-tsf]
+    branches: [windows/w0-tsf, windows/settings-brand]
 permissions:
   contents: read
 jobs:
@@ -49,11 +49,31 @@ jobs:
       - name: Build plugin-free Rime and portable typing engine
         shell: pwsh
         run: .\Windows\prepare.ps1
+      - name: Rebuild the last complete test version with the same runtime
+        shell: pwsh
+        run: |
+          $base = '1ec76288d8047e034b6e446df183e8ca2534d01e'
+          git fetch --no-tags --depth=1 https://github.com/TinyPandaGame/Retongue.git $base
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git worktree add --detach previous $base
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $dest = New-Item -ItemType Directory -Force previous\Windows\out\x64
+          foreach ($file in 'rime_api*.h','rime.lib','rime.dll','retongue_typing.dll*','data','licenses') {
+            Copy-Item ".\Windows\out\x64\$file" $dest -Recurse
+          }
+          .\previous\Windows\build.cmd
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Build and exercise IME
         shell: pwsh
         run: |
           .\Windows\build.cmd
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Get-ChildItem "$env:windir\Fonts\msyh*" -Name
+          Push-Location .\Windows\out\x64
+          $test = Start-Process .\SettingsTest.exe -ArgumentList test -NoNewWindow -PassThru
+          if (!$test.WaitForExit(45000)) { $test.Kill(); throw 'Settings test timed out' }
+          if ($test.ExitCode) { throw "Settings test $($test.ExitCode)" }
+          Pop-Location
           $prep = Start-Process .\Windows\out\x64\Retongue.exe -ArgumentList /prepare -PassThru -Wait
           if ($prep.ExitCode) { throw "Dictionary preparation $($prep.ExitCode)" }
           $server = Start-Process .\Windows\out\x64\Retongue.exe -PassThru
@@ -76,12 +96,17 @@ jobs:
           [IO.File]::WriteAllBytes($cert, [Convert]::FromBase64String($env:CERT))
           & "$env:ProgramFiles\Git\usr\bin\openssl.exe" cms -encrypt -binary -aes256 -outform DER -in "$exe" -out "$env:RUNNER_TEMP\w0.cms" "$cert"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Compress-Archive .\Windows\out\x64\shots\*.png "$env:RUNNER_TEMP\shots.zip"
+          & "$env:ProgramFiles\Git\usr\bin\openssl.exe" cms -encrypt -binary -aes256 -outform DER -in "$env:RUNNER_TEMP\shots.zip" -out "$env:RUNNER_TEMP\shots.cms" "$cert"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Write-Host "SETUPHASH $((Get-FileHash $exe).Hash)"
       - name: Transfer only ciphertext
         if: matrix.runner == 'windows-2025' && vars.W0_DELIVERY_CERT != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          path: ${{ runner.temp }}/w0.cms
+          path: |
+            ${{ runner.temp }}/w0.cms
+            ${{ runner.temp }}/shots.cms
           name: sealed-w0
           if-no-files-found: error
           retention-days: 1

@@ -1,0 +1,2 @@
+#include "Brand.h"
+IDI_RETONGUE ICON "..\\..\\assets\\Retongue.ico"
