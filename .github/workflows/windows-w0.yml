@@ -1,0 +1,127 @@
+name: Windows Retongue
+on:
+  push:
+    branches: [windows/w0-tsf, windows/settings-brand, 'windows/release-*']
+permissions:
+  contents: read
+jobs:
+  sandbox:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - name: Fetch only this revision
+        shell: pwsh
+        run: |
+          git init -q
+          git fetch --depth=1 --no-tags https://github.com/TinyPandaGame/Retongue.git "$env:GITHUB_SHA"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git config core.autocrlf false
+          git checkout -q --detach FETCH_HEAD
+      - name: Windows SDK AppContainer test
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%i"
+          if not defined VSROOT exit /b 1
+          call "%VSROOT%\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 || exit /b 1
+          cl /nologo /W4 /WX /EHsc /std:c++17 /MT /utf-8 Windows\tests\AppContainer.cpp advapi32.lib userenv.lib user32.lib shell32.lib ntdll.lib rpcrt4.lib /Fe:sdk.exe || exit /b 1
+          clang++ -target x86_64-pc-windows-msvc -DPROBE_PORTABLE -std=c++17 -Wall -Wextra -Werror -fno-exceptions -fno-rtti -O2 -c Windows\tests\AppContainer.cpp -o probe.obj || exit /b 1
+          lld-link /entry:entry /subsystem:windows /nodefaultlib /dynamicbase /nxcompat /highentropyva /timestamp:0 probe.obj kernel32.lib advapi32.lib userenv.lib user32.lib shell32.lib ntdll.lib rpcrt4.lib /out:portable.exe || exit /b 1
+      - name: Compare the SDK and portable diagnostics
+        shell: pwsh
+        run: |
+          $sdk = (Start-Process .\sdk.exe -ArgumentList /ci -Wait -PassThru -NoNewWindow).ExitCode
+          $portable = (Start-Process .\portable.exe -ArgumentList /ci -Wait -PassThru -NoNewWindow).ExitCode
+          Write-Host "SDK=$sdk Portable=$portable"
+          if ($sdk -ne 0 -or $portable -ne 0) { throw 'Local RPC diagnostic failed' }
+      - name: Build pinned previous installer for upgrade tests
+        shell: pwsh
+        run: |
+          git fetch --no-tags --depth=1 https://github.com/TinyPandaGame/Retongue.git d678d5314299de967cf5866860b09b8fe76ffd47
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git worktree add --detach legacy d678d5314299de967cf5866860b09b8fe76ffd47
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          .\legacy\Windows\build.cmd
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Build plugin-free Rime and portable typing engine
+        shell: pwsh
+        run: .\Windows\prepare.ps1
+      - name: Rebuild both upgrade baselines with the same runtime
+        shell: pwsh
+        run: |
+          $baselines = @{
+            previous = '1ec76288d8047e034b6e446df183e8ca2534d01e'
+            branded = '555a389000957b69d14f919679b279d711155021'
+          }
+          foreach ($tree in $baselines.Keys) {
+            $base = $baselines[$tree]
+            git fetch --no-tags --depth=1 https://github.com/TinyPandaGame/Retongue.git $base
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            git worktree add --detach $tree $base
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $dest = New-Item -ItemType Directory -Force $tree\Windows\out\x64
+            foreach ($file in 'rime_api*.h','rime.lib','rime.dll','retongue_typing.dll*','data','licenses') {
+              Copy-Item ".\Windows\out\x64\$file" $dest -Recurse
+            }
+            & ".\$tree\Windows\build.cmd"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - name: Build and exercise IME
+        shell: pwsh
+        run: |
+          .\Windows\build.cmd
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Get-ChildItem "$env:windir\Fonts\msyh*" -Name
+          Push-Location .\Windows\out\x64
+          $test = Start-Process .\SettingsTest.exe -ArgumentList test -NoNewWindow -PassThru
+          if (!$test.WaitForExit(45000)) { $test.Kill(); throw 'Settings test timed out' }
+          if ($test.ExitCode) { throw "Settings test $($test.ExitCode)" }
+          Pop-Location
+          $prep = Start-Process .\Windows\out\x64\Retongue.exe -ArgumentList /prepare -PassThru -Wait
+          if ($prep.ExitCode) { throw "Dictionary preparation $($prep.ExitCode)" }
+          $server = Start-Process .\Windows\out\x64\Retongue.exe -PassThru
+          try {
+            Start-Sleep -Seconds 1
+            foreach ($arch in 'x64','x86') {
+              & ".\Windows\out\$arch\Protocol.exe"
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            }
+          } finally { if (!$server.HasExited) { $server.Kill() } }
+          .\Windows\tests\Install.ps1
+      - name: Seal the installer for the local recipient
+        if: matrix.runner == 'windows-2025' && vars.W0_DELIVERY_CERT != ''
+        env:
+          CERT: ${{ vars.W0_DELIVERY_CERT }}
+        shell: pwsh
+        run: |
+          $exe = Resolve-Path '.\Windows\out\x64\Retongue-0.0.4-Windows-x64.exe'
+          $cert = "$env:RUNNER_TEMP\recipient.crt"
+          [IO.File]::WriteAllBytes($cert, [Convert]::FromBase64String($env:CERT))
+          & "$env:ProgramFiles\Git\usr\bin\openssl.exe" cms -encrypt -binary -aes256 -outform DER -in "$exe" -out "$env:RUNNER_TEMP\w0.cms" "$cert"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Compress-Archive .\Windows\out\x64\shots\*.png "$env:RUNNER_TEMP\shots.zip"
+          & "$env:ProgramFiles\Git\usr\bin\openssl.exe" cms -encrypt -binary -aes256 -outform DER -in "$env:RUNNER_TEMP\shots.zip" -out "$env:RUNNER_TEMP\shots.cms" "$cert"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Write-Host "SETUPHASH $((Get-FileHash $exe).Hash)"
+      - name: Transfer only ciphertext
+        if: matrix.runner == 'windows-2025' && vars.W0_DELIVERY_CERT != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          path: |
+            ${{ runner.temp }}/w0.cms
+            ${{ runner.temp }}/shots.cms
+          name: sealed-w0
+          if-no-files-found: error
+          retention-days: 1
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          git init -q
+          git fetch --depth=1 --no-tags https://github.com/TinyPandaGame/Retongue.git "$GITHUB_SHA"
+          git config core.autocrlf false
+          git checkout -q --detach FETCH_HEAD
+          cargo test --locked --manifest-path Windows/Cargo.toml

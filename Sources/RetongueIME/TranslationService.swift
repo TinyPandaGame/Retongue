@@ -52,6 +52,7 @@ final class TranslationService {
     static let changed = Notification.Name("Retongue.translationChanged")
     private(set) var direction = LanguagePair()
     private(set) var scene = TranslationScene.daily
+    private(set) var styles = SceneStyles()
     private var activeKey = ""
     private var initialRead: Task<String?, Never>?
     var hasKey: Bool { !activeKey.isEmpty }
@@ -72,6 +73,7 @@ final class TranslationService {
             prefersApple = UserDefaults.standard.bool(forKey: Self.localPreference)
             direction = .load()
             scene = .load()
+            styles = .load()
             let path = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
                 .appendingPathComponent("Retongue/config.json")
             engine = ds_engine_new(path.path)
@@ -124,12 +126,15 @@ final class TranslationService {
         }
     }
 
-    func chooseLocal(pair: LanguagePair, save: Bool = true, scene: TranslationScene? = nil) {
+    func chooseLocal(pair: LanguagePair, save: Bool = true, scene: TranslationScene? = nil,
+                     styles: SceneStyles? = nil) {
         version += 1
         direction = pair
         prefersApple = true
         if let scene { self.scene = scene }
+        if let styles { self.styles = styles }
         if save {
+            self.styles.save()
             self.scene.save()
             UserDefaults.standard.set(true, forKey: Self.localPreference)
             direction.save()
@@ -154,9 +159,12 @@ final class TranslationService {
     }
 
     func apply(_ config: ServiceSettings, key: String, save: Bool, pair: LanguagePair? = nil,
-               scene: TranslationScene? = nil) -> String? {
+               scene: TranslationScene? = nil, styles: SceneStyles? = nil) -> String? {
         let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else { return "请填写当前服务的 API key" }
+        if let styles, styles.contains(secret: key) || styles.contains(secret: activeKey) {
+            return "场景说明中不能包含 API key"
+        }
         guard key.utf8.allSatisfy({ (33...126).contains($0) }) else { return "请检查 API key 是否含有空格或换行" }
         guard !config.model.isEmpty else { return "请选择模型，或在「其他模型…」中填写 ID" }
         if [key, activeKey].contains(where: { secret in
@@ -181,7 +189,9 @@ final class TranslationService {
         setKey(key)
         if let pair { direction = pair }
         if let scene { self.scene = scene }
+        if let styles { self.styles = styles }
         if save {
+            self.styles.save()
             self.scene.save()
             UserDefaults.standard.set(false, forKey: Self.localPreference)
             config.remember()
@@ -219,6 +229,7 @@ final class RetongueTranslationSession {
     private var active: UInt64 = 0
     private var candidateVersion: Int?
     private var configuredScene: TranslationScene?
+    private var configuredStyle = ""
     private var pending: Task<Void, Never>?
     private var pair = LanguagePair()
     private(set) var currentRoute: TranslationRoute?
@@ -243,8 +254,10 @@ final class RetongueTranslationSession {
     }
 
     private func configureScene() -> Bool {
-        if configuredScene == owner.scene { return true }
-        guard ds_session_set_scene(handle, owner.scene.rawValue) == DS_OK else { return false }
+        let style = owner.styles[owner.scene]
+        if configuredScene == owner.scene && configuredStyle == style { return true }
+        guard ds_session_set_scene_style(handle, owner.scene.rawValue, style) == DS_OK else { return false }
+        configuredStyle = style
         configuredScene = owner.scene
         return true
     }

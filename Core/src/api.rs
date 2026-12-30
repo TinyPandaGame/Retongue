@@ -1272,6 +1272,60 @@ mod tests {
     }
 
     #[test]
+    fn edited_style_is_scoped_to_the_system_prompt_across_adapters() {
+        let mut src = Source {
+            scene: crate::language::Scene::Game,
+            text: "开始".into(),
+            ..Default::default()
+        };
+        let original = src.prompt();
+        src.scene_style = src.scene.preset().to_owned();
+        assert_eq!(src.prompt(), original);
+        src.scene_style.push_str("\n偏好短句");
+        assert!(src.prompt().contains("Title Case"));
+        assert!(src.prompt().contains("偏好短句"));
+        src.scene_style = "偏好短句\n地名保留原文".into();
+        for format in [
+            ApiFormat::Chat,
+            ApiFormat::Responses,
+            ApiFormat::Messages,
+            ApiFormat::Gemini,
+        ] {
+            let cfg = Config {
+                api_format: format,
+                ..Default::default()
+            };
+            for attempt in [
+                Attempt::First,
+                Attempt::Repair(RepairKind::Format),
+                Attempt::Repair(RepairKind::GameFormat),
+            ] {
+                let request = body(
+                    &cfg,
+                    &cfg.endpoint().unwrap(),
+                    &src,
+                    &["Start".to_owned()],
+                    true,
+                    attempt,
+                );
+                let system = match format {
+                    ApiFormat::Chat => &request["messages"][0]["content"],
+                    ApiFormat::Responses => &request["instructions"],
+                    ApiFormat::Messages => &request["system"],
+                    ApiFormat::Gemini => &request["systemInstruction"]["parts"][0]["text"],
+                }
+                .as_str()
+                .unwrap();
+                assert_eq!(request.to_string().matches("偏好短句").count(), 1);
+                assert!(system.contains(r"偏好短句\n地名保留原文"));
+                assert!(!system.contains("Title Case"));
+                assert!(system.contains("two nonempty lines") && system.contains("give another"));
+                assert!(system.contains("placeholders"));
+            }
+        }
+    }
+
+    #[test]
     fn scene_is_shared_by_every_adapter_and_alternative() {
         use crate::language::Scene;
         let mut src = Source {

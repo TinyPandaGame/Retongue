@@ -4,6 +4,49 @@ import RetongueCore
 
 @MainActor
 final class TranslationSceneTests: XCTestCase {
+    func testEditingAndRestoringOnePresetDoesNotChangeOthers() throws {
+        let suite = "RetongueSceneStyles." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var styles = SceneStyles.load(defaults)
+        XCTAssertEqual(Set(TranslationScene.allCases.map(\.preset)).count, 4)
+        for scene in TranslationScene.allCases {
+            XCTAssertEqual(styles[scene], "")
+            styles[scene] = scene.preset + "\n偏好短句"
+        }
+        styles.save(defaults)
+        var draft = SceneStyles.load(defaults)
+        XCTAssertEqual(styles, draft)
+        draft[.formal] = "  简短明确  "
+        XCTAssertEqual(draft[.formal], "简短明确")
+        XCTAssertNotEqual(draft, SceneStyles.load(defaults))
+        draft[.formal] = String(repeating: "字", count: 501)
+        XCTAssertEqual(draft[.formal], "简短明确")
+        draft[.formal] = TranslationScene.formal.preset
+        draft.save(defaults)
+        let restored = SceneStyles.load(defaults)
+        XCTAssertEqual(restored[.formal], "")
+        XCTAssertEqual(restored[.game], styles[.game])
+        XCTAssertEqual(restored[.daily], styles[.daily])
+        XCTAssertEqual(restored[.banter], styles[.banter])
+    }
+
+    func testSameSceneStyleChangeInvalidatesSessionAndRejectsCredential() throws {
+        let service = TranslationService()
+        let session = try XCTUnwrap(service.session())
+        let previous = service.version
+        var styles = SceneStyles()
+        styles[.daily] = "使用简短句子"
+        let preset = ServiceDraft.Provider.claude.preset
+        XCTAssertNil(service.apply(preset, key: "test-fixture", save: false, styles: styles))
+        XCTAssertGreaterThan(service.version, previous)
+        XCTAssertTrue(session.setLanguages(service.direction))
+        XCTAssertEqual(service.styles[.daily], "使用简短句子")
+        styles[.game] = "test-fixture"
+        XCTAssertNotNil(service.apply(preset, key: "test-fixture", save: false, styles: styles))
+        XCTAssertEqual(service.styles[.game], "")
+    }
+
     func testPreferencesDefaultAndRoundTrip() throws {
         let suite = "RetongueScenes." + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

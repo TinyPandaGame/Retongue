@@ -231,10 +231,19 @@ impl Session {
         true
     }
     pub fn set_scene(&self, scene: &str) -> bool {
+        self.set_scene_style(scene, "")
+    }
+    pub fn set_scene_style(&self, scene: &str, style: &str) -> bool {
         let Some(scene) = Scene::parse(scene) else {
             return false;
         };
-        self.change(|s| s.scene = scene);
+        if style.contains('\0') || style.encode_utf16().count() > 500 {
+            return false;
+        }
+        self.change(|s| {
+            s.scene = scene;
+            s.scene_style = style.trim().to_owned();
+        });
         true
     }
     pub fn set_source(&self, text: &str, reading: &str) -> bool {
@@ -381,6 +390,33 @@ impl Drop for Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn custom_scene_is_scoped_and_reset_restores_original_prompt() {
+        let engine = EngineHandle::new(None).unwrap();
+        let session = Session::new(engine.engine_arc());
+        let prompt = || session.state.lock().unwrap().source.prompt();
+        session.set_scene("game");
+        session.set_source("开始", "kai shi");
+        let original = prompt();
+        session.state.lock().unwrap().list = vec!["a".into(), "b".into()];
+        assert!(session.set_scene_style("game", "用航海术语"));
+        assert!(prompt().contains("用航海术语"));
+        assert!(prompt().contains("placeholders"));
+        assert!(session.cached_candidate(1).is_none());
+        assert!(!session.set_scene_style("game", &"x".repeat(501)));
+        assert!(!session.set_scene_style("other", "bad"));
+        assert!(prompt().contains("用航海术语"));
+        session.set_polish_source("开始");
+        assert!(prompt().contains("用航海术语"));
+        session.reset();
+        session.set_source("开始", "kai shi");
+        assert!(prompt().contains("用航海术语"));
+        session.set_scene("formal");
+        assert!(!prompt().contains("用航海术语"));
+        assert!(session.set_scene_style("game", ""));
+        assert_eq!(prompt(), original);
+    }
+
     #[test]
     fn scene_change_drops_previous_suggestions_and_rejects_unknown_ids() {
         let engine = EngineHandle::new(None).unwrap();

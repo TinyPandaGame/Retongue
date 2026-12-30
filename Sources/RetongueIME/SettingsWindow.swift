@@ -6,7 +6,7 @@ import RetongueCore
 final class SettingsWindow: NSObject, NSWindowDelegate {
     static let shared = SettingsWindow()
     private var window: NSWindow?
-    var isEditing: Bool { window?.isKeyWindow == true }
+    var isEditing: Bool { window?.isKeyWindow == true || window?.attachedSheet?.isKeyWindow == true }
     var translationHost: NSView? { window?.isVisible == true ? window?.contentView : nil }
 
     private var showingGuide = false
@@ -67,6 +67,8 @@ struct SettingsForm: View {
     private let service: TranslationService
     @State private var pair: LanguagePair
     @State private var scene: TranslationScene
+    @State private var styles: SceneStyles
+    @State private var editingScene = false
     @State private var draft: ServiceDraft
     @State private var saved: [ServiceSettings]
     @State private var provider: SettingsProvider
@@ -93,6 +95,7 @@ struct SettingsForm: View {
         self.onSaved = onSaved
         _pair = State(initialValue: service.direction)
         _scene = State(initialValue: service.scene)
+        _styles = State(initialValue: service.styles)
         _draft = State(initialValue: ServiceDraft(config: service.settings))
         _provider = State(initialValue: SettingsProvider(service: service))
         _saved = State(initialValue: saved)
@@ -202,6 +205,9 @@ struct SettingsForm: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
             draft.revealed = false
+        }
+        .sheet(isPresented: $editingScene) {
+            SceneEditor(scene: scene, styles: $styles) { reset() }
         }
         .sheet(isPresented: $notices) { LicensesView() }
         .alert("无法打开翻译语言设置", isPresented: $showLanguagePackHelp) {
@@ -327,7 +333,7 @@ struct SettingsForm: View {
     private var localPrivacy: String {
         switch localRoute {
         case .cloud:
-            return "翻译时，所选文字和读音会发送到\n\(service.settings.base_url)"
+            return "翻译时，所选文字、读音和当前场景说明会发送到\n\(service.settings.base_url)"
         case .unavailable(.download):
             return "下载由 macOS 管理。语言包就绪前不会翻译，也不会上传输入内容。"
         case .unavailable:
@@ -336,7 +342,7 @@ struct SettingsForm: View {
             return "当前方向无需 API key，文字和读音只在本机处理。"
         case .apple, .none, .needsService:
             return service.hasKey
-                ? "本地翻译只在 Mac 上处理。切换到不支持的方向时，所选文字和读音会自动发送到 \(service.cloudName) 的服务地址\n\(service.settings.base_url)"
+                ? "本地翻译只在 Mac 上处理。切换到不支持的方向时，所选文字、读音和当前场景说明会自动发送到 \(service.cloudName) 的服务地址\n\(service.settings.base_url)"
                 : "本地翻译无需 API key，输入内容不会上传。"
         }
     }
@@ -353,11 +359,16 @@ struct SettingsForm: View {
                 .labelsHidden().frame(width: 122)
                 .accessibilityIdentifier("Retongue.Scene")
                 .onChange(of: scene) { _ in reset() }
-                Text(scene.hint).font(.callout).foregroundStyle(.secondary)
+                Button(styles[scene].isEmpty ? "编辑…" : "已自定义 · 编辑…") {
+                    draft.revealed = false
+                    editingScene = true
+                }.controlSize(.small)
+                Text(styles[scene].isEmpty ? scene.hint : "使用自己的风格说明")
+                    .font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
             }
-            .help("只影响云端意译。Apple 本地翻译、同语输入和简繁转换保持原样。")
+            .help("只影响云端意译和润色。Apple 本地翻译、同语输入和简繁转换保持原样。")
         }
     }
 
@@ -443,7 +454,7 @@ struct SettingsForm: View {
         Divider()
         VStack(alignment: .leading, spacing: 6) {
             Label("隐私说明", systemImage: "lock").font(.headline)
-            Text("云端翻译会发送当前输入和读音。主动润色或翻译选区时，会把选中文字发到上方地址。密钥按地址和接口格式分开保存。不保存输入内容，不读取密码框。")
+            Text("翻译时发送当前文字和读音，处理选区时发送选中文字。两者都会向上方地址发送当前场景说明。密钥按地址和接口格式分开保存。不保存输入内容，不读取密码框。")
                 .lineSpacing(3).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -531,6 +542,11 @@ struct SettingsForm: View {
     private func apply(test: Bool) {
         draft.revealed = false
         let key = draft.key.trimmingCharacters(in: .whitespacesAndNewlines)
+        if styles.contains(secret: key) {
+            failed = true
+            status = "场景说明中不能包含 API key"
+            return
+        }
         if !test && (localSetup || (provider == .unconfigured && pair.canUseWithoutKey)) {
             service.select(pair)
             status = "已保存翻译方向"
@@ -539,7 +555,7 @@ struct SettingsForm: View {
         }
         if !test && useApple {
             guard canSave else { return }
-            service.chooseLocal(pair: pair, scene: scene)
+            service.chooseLocal(pair: pair, scene: scene, styles: styles)
             status = "已保存翻译设置"
             failed = false
             onSaved?(pair)
@@ -547,7 +563,7 @@ struct SettingsForm: View {
         }
         let target = test ? TranslationService() : service
         if let error = target.apply(draft.config, key: key, save: !test,
-                                    pair: test ? nil : pair, scene: scene) {
+                                    pair: test ? nil : pair, scene: scene, styles: test ? nil : styles) {
             status = error
             failed = true
             return
@@ -596,5 +612,54 @@ private struct LicensesView: View {
             }
             HStack { Spacer(); Button("完成") { dismiss() }.keyboardShortcut(.cancelAction) }
         }.padding(24).frame(width: 660, height: 510)
+    }
+}
+
+
+private struct SceneEditor: View {
+    let scene: TranslationScene
+    @Binding var styles: SceneStyles
+    let changed: () -> Void
+    @State private var text: String
+    @Environment(\.dismiss) private var dismiss
+
+    init(scene: TranslationScene, styles: Binding<SceneStyles>, changed: @escaping () -> Void) {
+        self.scene = scene
+        _styles = styles
+        self.changed = changed
+        let value = styles.wrappedValue[scene]
+        _text = State(initialValue: value.isEmpty ? scene.preset : value)
+    }
+
+    var body: some View {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        VStack(alignment: .leading, spacing: 12) {
+            Text("编辑场景 · \(scene.title)").font(.title2.bold())
+            Text("改写风格说明，或在末尾补充常用术语和表达偏好。")
+            TextEditor(text: $text)
+                .font(.body).frame(height: 138).padding(6)
+                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(.quaternary))
+                .accessibilityLabel("场景说明")
+            HStack {
+                Text("仅在云端翻译和润色时发送给所选服务。请勿填写密钥或隐私信息。")
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Text("\(value.utf16.count) / 500").monospacedDigit()
+                    .foregroundColor(SceneStyles.valid(value) ? .secondary : .red)
+            }.font(.callout).foregroundStyle(.secondary)
+            Divider()
+            HStack {
+                Button("恢复默认") { text = scene.preset }.disabled(value == scene.preset)
+                Spacer()
+                Text("完成后请保存设置").font(.callout).foregroundStyle(.secondary)
+                Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("完成") {
+                    styles[scene] = value
+                    changed()
+                    dismiss()
+                }.keyboardShortcut(.defaultAction).disabled(!SceneStyles.valid(value))
+            }
+        }.padding(22).frame(width: 480)
     }
 }

@@ -1,4 +1,5 @@
 import Foundation
+import CDsime
 
 /// Stable identifiers shared with the translation core. No text is stored here.
 enum TranslationScene: String, CaseIterable {
@@ -6,6 +7,12 @@ enum TranslationScene: String, CaseIterable {
     case game
     case formal
     case banter
+
+    var preset: String {
+        guard let value = ds_scene_preset(rawValue) else { return hint }
+        defer { ds_string_free(value) }
+        return String(cString: value)
+    }
 
     var title: String {
         switch self {
@@ -38,5 +45,42 @@ enum TranslationScene: String, CaseIterable {
 
     func save(_ defaults: UserDefaults = .standard) {
         defaults.set(rawValue, forKey: Self.preference)
+    }
+}
+
+/// Only preferences explicitly edited in Settings are stored. Never cache composed text here.
+struct SceneStyles: Equatable {
+    private static let preference = "Retongue.sceneStyles"
+    private var changes: [String: String] = [:]
+
+    static func load(_ defaults: UserDefaults = .standard) -> Self {
+        var result = Self()
+        let saved = defaults.dictionary(forKey: preference)
+        for scene in TranslationScene.allCases {
+            if let value = saved?[scene.rawValue] as? String { result[scene] = value }
+        }
+        return result
+    }
+
+    func save(_ defaults: UserDefaults = .standard) {
+        if changes.isEmpty { defaults.removeObject(forKey: Self.preference) }
+        else { defaults.set(changes, forKey: Self.preference) }
+    }
+
+    static func valid(_ value: String) -> Bool {
+        !value.isEmpty && value.utf16.count <= 500 && !value.utf8.contains(0)
+    }
+
+    func contains(secret: String) -> Bool {
+        secret.count >= 8 && changes.values.contains { $0.contains(secret) }
+    }
+
+    subscript(scene: TranslationScene) -> String {
+        get { changes[scene.rawValue] ?? "" }
+        set {
+            let value = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard Self.valid(value) else { return }
+            changes[scene.rawValue] = value == scene.preset ? nil : value
+        }
     }
 }

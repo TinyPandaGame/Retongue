@@ -121,6 +121,18 @@ fn ffi_rejects_bad_input_and_never_returns_key() {
         );
         for name in [c"daily", c"game", c"formal", c"banter"] {
             assert_eq!(ds_session_set_scene(s, name.as_ptr()), 0);
+            let preset = ds_scene_preset(name.as_ptr());
+            assert!(!preset.is_null());
+            assert_eq!(ds_session_set_scene_style(s, name.as_ptr(), preset), 0);
+            ds_string_free(preset);
+            assert_eq!(
+                ds_session_set_scene_style(s, name.as_ptr(), c"偏好短句".as_ptr()),
+                0
+            );
+            assert_eq!(
+                ds_session_set_scene_style(s, name.as_ptr(), c"".as_ptr()),
+                0
+            );
         }
         assert_eq!(ds_session_set_scene(s, c"custom".as_ptr()), 5);
         assert_eq!(ds_session_set_scene(s, std::ptr::null()), 5);

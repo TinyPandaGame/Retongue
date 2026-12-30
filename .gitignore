@@ -13,3 +13,6 @@ xcuserdata/
 Core/target/
 .env
 .env.*
+
+/Windows/out/
+/Windows/target/

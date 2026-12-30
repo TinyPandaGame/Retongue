@@ -1,0 +1,40 @@
+#pragma code_page(65001)
+#include <windows.h>
+#include "Brand.h"
+IDI_RETONGUE ICON "..\\..\\assets\\Retongue.ico"
+
+#if defined(RETONGUE_TSF)
+#define FILE_DESCRIPTION "Retongue 输入法服务"
+#define FILE_KIND VFT_DLL
+#elif defined(RETONGUE_SETUP)
+#define FILE_DESCRIPTION "Retongue 输入法安装程序"
+#define FILE_KIND VFT_APP
+#else
+#define FILE_DESCRIPTION "Retongue 输入法"
+#define FILE_KIND VFT_APP
+#endif
+
+1 VERSIONINFO
+ FILEVERSION 0,0,4,0
+ PRODUCTVERSION 0,0,4,0
+ FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+ FILEFLAGS 0
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE FILE_KIND
+ FILESUBTYPE 0
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "080404B0"
+        BEGIN
+            VALUE "FileDescription", FILE_DESCRIPTION
+            VALUE "FileVersion", "0.0.4"
+            VALUE "ProductName", "Retongue"
+            VALUE "ProductVersion", "0.0.4"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0804, 1200
+    END
+END
