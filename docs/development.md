@@ -1,6 +1,6 @@
 # 从源码构建 Retongue
 
-Windows 0.0.4 的源码和构建步骤见 [Windows 构建和测试](https://github.com/TinyPandaGame/Retongue/blob/windows-v0.0.4/Windows/README.md#构建和测试)。以下是 macOS 版的开发与打包步骤。
+Windows 0.0.4 的源码和构建步骤见 [Windows 构建和测试](../Windows/README.md#构建和测试)。以下是 macOS 版的开发与打包步骤。
 
 [返回首页](../README.md) · [使用指南](guide.md) · [翻译核心](../Core/README.md)
 
@@ -43,9 +43,15 @@ curl -fsS 'https://api.github.com/repos/TinyPandaGame/Retongue/releases?per_page
 RETONGUE_RELEASE_FIXTURE="$PWD/.build/releases.json" swift test --filter UpdateCheckTests
 ```
 
+## GitHub 发布
+
+每个版本共用一条发布记录，标签采用 `vX.Y.Z`。Windows 和 macOS 的安装包、各自的 SHA-256 校验文件及使用指南放在同一条记录中，发布说明用一张表列出两个下载入口。若两个平台分批交付，在同一条记录中补齐附件。
+
+将新版设为最新正式版后，更新首页和使用指南，验证公开下载、校验值与 Mac 更新检查。确认新版完整可用后再移除旧发布记录，保留历史 Git 标签。0.0.4 的两个安装包来自不同源码提交，分别由 `v0.0.4`（macOS）和 `windows-v0.0.4`（Windows）标记。
+
 ## 打包
 
-当前 macOS 预发布版本为 0.0.4。重复打包前，将要保留的同版本产物另存归档，避免覆盖已有的签名包和校验文件。
+重复打包前，将要保留的同版本产物另存归档，避免覆盖已有的签名包和校验文件。
 
 运行 `./scripts/build-installer.sh release` 生成通用安装包和 SHA-256 校验文件，输出目录为 `.build/dist`。脚本会从最终安装包解出应用，逐个验证两个架构的最低系统版本和依赖路径，并检查签名完整性、构建路径和疑似密钥。
 

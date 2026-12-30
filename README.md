@@ -7,12 +7,12 @@
   Retongue 把整句翻译放在光标旁，确认后再上屏。支持 Windows 和 macOS。
 </p>
 
-| 下载 Retongue 0.0.4 | 系统要求 | 安装与使用 |
+| [下载 Retongue 0.0.4](https://github.com/TinyPandaGame/Retongue/releases/latest) | 系统要求 | 使用指南 |
 | --- | --- | --- |
-| [**Windows 正式版 · EXE**](https://github.com/TinyPandaGame/Retongue/releases/download/windows-v0.0.4/Retongue-0.0.4-Windows-x64.exe) | Windows 10 22H2 或 Windows 11，x64 | [Windows 指南](https://github.com/TinyPandaGame/Retongue/blob/windows-v0.0.4/Windows/README.md) · [发布说明与 SHA-256](https://github.com/TinyPandaGame/Retongue/releases/tag/windows-v0.0.4) |
-| [**macOS 通用版 · DMG**](https://github.com/TinyPandaGame/Retongue/releases/download/v0.0.4/Retongue-0.0.4-macOS-universal.dmg) | macOS 13 及以上，Apple 芯片或 Intel | [macOS 指南](docs/guide.md) · [预发布说明](https://github.com/TinyPandaGame/Retongue/releases/tag/v0.0.4) |
+| [**Windows · EXE**](https://github.com/TinyPandaGame/Retongue/releases/download/v0.0.4/Retongue-0.0.4-Windows-x64.exe) | Windows 10 22H2 或 Windows 11，x64 | [Windows 指南](Windows/README.md) |
+| [**macOS · DMG**](https://github.com/TinyPandaGame/Retongue/releases/download/v0.0.4/Retongue-0.0.4-macOS-universal.dmg) | macOS 13 及以上，Apple 芯片或 Intel | [macOS 指南](docs/guide.md) |
 
-Windows 安装程序未签名，请对照发布页核对文件校验值。macOS 安装包已公证。两端都可以离线打字，简繁转换也在本机完成。
+Windows 安装程序未签名，请对照[发布页](https://github.com/TinyPandaGame/Retongue/releases/latest)核对 SHA-256。macOS 安装包已公证。两端都可以离线打字，简繁转换也在本机完成。
 
 ## 为什么做 Retongue
 
@@ -97,7 +97,7 @@ Windows 安装程序未签名，请对照发布页核对文件校验值。macOS 
   <img src="docs/assets/windows-settings.png" width="540" alt="Windows 设置。输入简体中文，输出英文，下方可选择四种场景、翻译服务和模型。">
 </p>
 
-[Windows 安装与卸载](https://github.com/TinyPandaGame/Retongue/blob/windows-v0.0.4/Windows/README.md#开始使用) · [Windows 0.0.4 源码](https://github.com/TinyPandaGame/Retongue/tree/windows-v0.0.4/Windows)
+[Windows 安装与卸载](Windows/README.md#开始使用) · [Windows 0.0.4 源码](https://github.com/TinyPandaGame/Retongue/tree/windows-v0.0.4/Windows)
 
 ### macOS
 
@@ -117,5 +117,5 @@ Windows 安装程序未签名，请对照发布页核对文件校验值。macOS 
   <br>
   <a href="docs/development.md">从源码构建</a>
   &nbsp; · &nbsp; <a href="LICENSE">MIT 许可</a>
-  &nbsp; · &nbsp; <a href="THIRD_PARTY_NOTICES.md">macOS 第三方声明</a> · <a href="https://github.com/TinyPandaGame/Retongue/blob/windows-v0.0.4/THIRD_PARTY_NOTICES.md">Windows 第三方声明</a>
+  &nbsp; · &nbsp; <a href="THIRD_PARTY_NOTICES.md">第三方声明</a>
 </p>

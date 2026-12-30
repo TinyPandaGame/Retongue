@@ -4,7 +4,7 @@
 
 ## 开始使用
 
-1. [下载安装程序](https://github.com/TinyPandaGame/Retongue/releases/download/windows-v0.0.4/Retongue-0.0.4-Windows-x64.exe)，对照[发布页](https://github.com/TinyPandaGame/Retongue/releases/tag/windows-v0.0.4)核对 SHA-256。安装包未签名，Windows 可能提示发布者未知。
+1. [下载安装程序](https://github.com/TinyPandaGame/Retongue/releases/download/v0.0.4/Retongue-0.0.4-Windows-x64.exe)，对照[发布页](https://github.com/TinyPandaGame/Retongue/releases/latest)核对 SHA-256。安装包未签名，Windows 可能提示发布者未知。
 2. 双击安装程序，允许注册输入法，等待词表生成。已有旧版时请先切到其他输入法，用原安装账户直接覆盖安装，保留设置、密钥和场景说明。完成后重新打开原来的应用。
 3. 按 **Win + 空格** 选择 **Retongue**。如果图标没更新，请注销后重新登录。
 4. 安装完成后点「打开设置」，或从 **开始菜单 → Retongue 设置** 打开。也可以点通知区域的黄底 R，右键能交换语言或切换场景。

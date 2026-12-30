@@ -2,7 +2,7 @@
 
 # Retongue macOS 使用指南
 
-[返回首页](../README.md) · [Windows 使用指南](https://github.com/TinyPandaGame/Retongue/blob/windows-v0.0.4/Windows/README.md) · [下载 0.0.4 通用安装包](https://github.com/TinyPandaGame/Retongue/releases/download/v0.0.4/Retongue-0.0.4-macOS-universal.dmg) · [下载使用说明 PDF](https://github.com/TinyPandaGame/Retongue/releases/download/v0.0.4/Retongue-0.0.4-Guide.pdf)
+[返回首页](../README.md) · [Windows 使用指南](../Windows/README.md) · [下载 0.0.4 通用安装包](https://github.com/TinyPandaGame/Retongue/releases/download/v0.0.4/Retongue-0.0.4-macOS-universal.dmg) · [下载使用说明 PDF](https://github.com/TinyPandaGame/Retongue/releases/download/v0.0.4/Retongue-0.0.4-Guide.pdf)
 
 Retongue 是适用于 Apple 芯片和 Intel Mac 的通用输入法，构建目标为 macOS 13 及以上。在当前输入框里打完整句，确认后再上屏。
 
@@ -32,7 +32,7 @@ Retongue 是适用于 Apple 芯片和 Intel Mac 的通用输入法，构建目�
 
 仅在手动检查时查询 GitHub 的公开发布列表，包含正式版和预发布版。检查不会发送 API key、输入内容或译文，也不会自动下载或安装。
 
-如果想核对下载的文件，打开 [0.0.4 预发布页](https://github.com/TinyPandaGame/Retongue/releases/tag/v0.0.4)，将 DMG 和同名的 `.sha256` 校验文件放在同一文件夹，在该文件夹中打开终端并运行下面的命令。输出 `OK` 表示文件与发布包一致。
+如果想核对下载的文件，打开 [0.0.4 发布页](https://github.com/TinyPandaGame/Retongue/releases/tag/v0.0.4)，将 DMG 和同名的 `.sha256` 校验文件放在同一文件夹，在该文件夹中打开终端并运行下面的命令。输出 `OK` 表示文件与发布包一致。
 
 ```sh
 shasum -a 256 -c Retongue-0.0.4-macOS-universal.dmg.sha256
