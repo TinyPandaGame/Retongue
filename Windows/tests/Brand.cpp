@@ -29,7 +29,7 @@ bool manifest(LPCWSTR file,bool perMonitor) {
 int wmain(int argc,wchar_t** argv) {
     CHECK(argc==2 && SUCCEEDED(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED)));
     if(!wcscmp(argv[1],L"manifests")) {
-        CHECK(manifest(L"Retongue-0.0.4-win-test-x64.exe",false));
+        CHECK(manifest(L"Retongue-0.0.4-Windows-x64.exe",false));
         CHECK(manifest(L"TestSetup.exe",false));
         CHECK(manifest(L"Retongue.exe",true));
         CHECK(manifest(L"Instrumented.exe",true));
