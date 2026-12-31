@@ -64,8 +64,10 @@ enum SettingsProvider: Hashable {
 
 struct SettingsForm: View {
     @AppStorage(InputStatusMenu.preferenceKey) private var showStatusMenu = true
+    @AppStorage(AutoSelection.preferenceKey) private var autoTranslateAll = true
     private let service: TranslationService
     @State private var pair: LanguagePair
+    @State private var translationEnabled: Bool
     @State private var scene: TranslationScene
     @State private var styles: SceneStyles
     @State private var editingScene = false
@@ -94,6 +96,7 @@ struct SettingsForm: View {
         self.goBack = goBack
         self.onSaved = onSaved
         _pair = State(initialValue: service.direction)
+        _translationEnabled = State(initialValue: service.translationEnabled)
         _scene = State(initialValue: service.scene)
         _styles = State(initialValue: service.styles)
         _draft = State(initialValue: ServiceDraft(config: service.settings))
@@ -112,6 +115,7 @@ struct SettingsForm: View {
     }
 
     private var canSave: Bool {
+        if onSaved == nil && !translationEnabled && provider == .unconfigured { return true }
         if localSetup || (provider == .unconfigured && pair.canUseWithoutKey) { return true }
         if provider == .unconfigured { return false }
         if testing != nil || fetching { return false }
@@ -135,6 +139,11 @@ struct SettingsForm: View {
                 Text("翻译方向").font(.title2.bold())
                 Spacer()
                 if onSaved == nil {
+                    Toggle("启用翻译", isOn: $translationEnabled)
+                        .toggleStyle(.switch).controlSize(.small)
+                        .accessibilityIdentifier("Retongue.TranslationEnabled")
+                        .help("立即生效。关闭后只打字，保留翻译方向和服务设置。")
+                        .onChange(of: translationEnabled) { service.setTranslationEnabled($0) }
                     Toggle("显示菜单栏 R 图标", isOn: $showStatusMenu)
                         .toggleStyle(.switch).controlSize(.small)
                         .accessibilityIdentifier("Retongue.ShowStatusMenu")
@@ -154,6 +163,16 @@ struct SettingsForm: View {
                 language("输出", selection: $pair.target, input: false)
             }
             Text(directionHint).font(.callout).foregroundStyle(.secondary)
+            if onSaved == nil {
+                HStack(spacing: 12) {
+                    Toggle("全选后自动翻译", isOn: $autoTranslateAll)
+                        .toggleStyle(.switch).controlSize(.small)
+                        .accessibilityIdentifier("Retongue.AutoTranslateAll")
+                        .disabled(!translationEnabled || pair.direct)
+                    Text("全选后，这段文字会发送到你选的翻译服务。使用本机翻译时不会发送。")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
             Divider()
             if localSetup {
                 Label("当前方向无需 API key，文字和读音留在本机。", systemImage: "lock")
@@ -199,7 +218,11 @@ struct SettingsForm: View {
             if useApple { checkID += 1 }
         }
         .onChange(of: pair) { _ in reset(); draft.revealed = false }
-        .onReceive(NotificationCenter.default.publisher(for: TranslationService.changed)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: TranslationService.changed)) { notification in
+            if notification.userInfo?["toggle"] != nil {
+                translationEnabled = service.translationEnabled
+                return
+            }
             if pair != service.direction { pair = service.direction }
             if scene != service.scene { scene = service.scene; reset() }
         }
@@ -499,6 +522,7 @@ struct SettingsForm: View {
     }
 
     private var directionHint: String {
+        if onSaved == nil && !translationEnabled { return "翻译已关闭，选字直接上屏。重新开启后沿用当前翻译方向。" }
         if pair.direct { return "同语直接上屏，内容留在本机。" }
         if pair.localScript { return "简繁转换在本机完成，回车确认，Shift + 回车保留原文。" }
         if pair.source == .english { return "空格分词，停顿后翻译，回车确认。Shift + 回车保留英文。" }
@@ -547,7 +571,7 @@ struct SettingsForm: View {
             status = "场景说明中不能包含 API key"
             return
         }
-        if !test && (localSetup || (provider == .unconfigured && pair.canUseWithoutKey)) {
+        if !test && (localSetup || (provider == .unconfigured && (pair.canUseWithoutKey || !translationEnabled))) {
             service.select(pair)
             status = "已保存翻译方向"
             onSaved?(pair)

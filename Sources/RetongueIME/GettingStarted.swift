@@ -208,7 +208,7 @@ struct GettingStarted: View {
         guard !IsSecureEventInputEnabled() else { cancel(); return }
         do {
             let sample = try pair.example(engine: AppEnvironment.shared.makeEngine())
-            if pair.direct { result = sample.text; return }
+            if !service.translationEnabled || pair.direct { result = sample.text; return }
             if pair.localScript {
                 guard let value = pair.convertScript(sample.text) else { result = "本机转换失败"; return }
                 result = "\(sample.text) → \(value)"

@@ -7,7 +7,7 @@ These rules apply to the whole repository.
 - Retongue is a macOS input method. Keep the Rust core platform-independent. Keychain, windows, and event handling belong to the Swift shell.
 - The typing path must remain local and must never wait for translation.
 - Translate in place in the current marked text. Commit only on user confirmation, except for same-language selection and focus changes as specified below.
-- Use only the user's selections and readings in the current composition. Never scan host-document history.
+- Use only the user's selections and readings in the current composition, or the explicit selection for translation and polishing. macOS may read a newly selected full field for automatic translation only when enabled, active, idle and safe. Check the selection and document lengths before reading, wait for 500 ms of stability, and read only the selected range. Never read unselected history. Do not replace a selection without confirmation.
 - On deactivation or focus change, resolve any active reading to the current candidate, commit the visible text once, cancel translation, and clear the composition. For same-language input and output, commit the selection directly without AI.
 - Never process or send secure input. Cancel pending work and clear context on secure input.
 - Never persist or log original text, readings, or translations. Never log API keys.

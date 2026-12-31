@@ -47,8 +47,11 @@ final class PreviewPanelTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertTrue(app.isHidden)
         selection.show(owner: owner, anchor: anchor, level: 0, title: "润色", detail: "",
-                       result: "你好", working: false, cancel: {}, confirm: {})
+                       result: "你好", working: false, hint: nil, cancel: {}, confirm: {})
         try await assertPresented(selection.translationHost)
+        let frame = try XCTUnwrap(selection.translationHost?.window?.frame)
+        XCTAssertLessThanOrEqual(frame.width, 300)
+        XCTAssertLessThan(frame.height, 140)
         selection.hide(owner: owner)
         XCTAssertNil(selection.translationHost)
     }

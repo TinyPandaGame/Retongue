@@ -79,7 +79,7 @@ final class InputStatusMenu: NSObject, NSMenuDelegate {
             command.representedObject = value
             return command
         }
-        add(service.direction.label).isEnabled = false
+        add(service.allowsTranslation ? service.direction.label : service.direction.source.name + " · 仅打字").isEnabled = false
         menu.addItem(.separator())
         _ = add("交换翻译方向", #selector(swap))
         let scenes = NSMenu(title: "翻译场景")

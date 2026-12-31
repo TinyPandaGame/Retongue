@@ -37,17 +37,18 @@ final class SelectionEdit {
     private let ranges: [Range<String.Index>]
     private var replacements: [String] = []
 
-    init(_ client: AnyObject, range: NSRange, allowed: Bool, read: (NSRange) -> String?) throws {
+    init(_ client: AnyObject, range: NSRange, allowed: Bool, automatic: Bool = false,
+         read: (NSRange) -> String?) throws {
         guard allowed, range.location >= 0, range.location != NSNotFound,
               range.length >= 0, range.length < NSNotFound - range.location else { throw Failure.unavailable }
         guard range.length > 0 else { throw Failure.empty }
-        guard range.length <= 4096 else { throw Failure.tooLong }
+        guard range.length <= (automatic ? AutoSelection.limit : 4096) else { throw Failure.tooLong }
         guard let text = read(range), text.utf16.count == range.length else { throw Failure.unavailable }
         guard !text.contains("\0"), !text.contains("\u{FFFC}") else { throw Failure.unsupported }
         self.range = range
         owner = ObjectIdentifier(client)
         original = text
-        ranges = try Self.segments(text)
+        ranges = try Self.segments(text, limit: automatic ? AutoSelection.limit : 240)
     }
 
     func matches(_ client: AnyObject, range current: NSRange, allowed: Bool,
@@ -57,14 +58,14 @@ final class SelectionEdit {
         return now.utf8.elementsEqual(original.utf8)
     }
 
-    private static func segments(_ text: String) throws -> [Range<String.Index>] {
+    private static func segments(_ text: String, limit: Int) throws -> [Range<String.Index>] {
         var parts: [Range<String.Index>] = []
         for line in text.split(whereSeparator: { $0.isNewline || $0 == "\t" }) {
             var rest = line.drop(while: \.isWhitespace)
             while !rest.isEmpty {
                 guard parts.count < 32 else { throw Failure.tooLong }
                 var end = rest.endIndex
-                if rest.unicodeScalars.count > 240 {
+                if rest.unicodeScalars.count > limit {
                     // Do not split a tag, format argument, URL or unbroken word.
                     guard !rest.contains(where: { "<{%".contains($0) }) else { throw Failure.unsupported }
                     var used = 0
@@ -72,7 +73,7 @@ final class SelectionEdit {
                     for i in rest.indices {
                         let ch = rest[i]
                         used += ch.unicodeScalars.count
-                        if used > 240 { break }
+                        if used > limit { break }
                         if ch.isWhitespace || "。！？；".contains(ch) {
                             boundary = rest.index(after: i)
                         }

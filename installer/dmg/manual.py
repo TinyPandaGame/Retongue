@@ -205,7 +205,7 @@ class Guide:
 
         self.line((LEFT, 570), (RIGHT, 570))
         self.text(LEFT, 595, "选区操作", 14, "Heading", AMBER)
-        self.text(125, 595, "选中文字或按 ⌘A 全选。按住 Control + Option，按 P 云端润色，按 T 翻译。回车替换，Esc 取消。", 13)
+        self.text(125, 595, "⌘A 全选短句，停半秒预览。回车替换，Esc 取消。手动翻译用 ⌃⌥T，云端润色用 ⌃⌥P。", 13)
         self.text(LEFT, 616, "切换语言", 14, "Heading", INK)
         self.text(125, 616, "Control + Option + 0 切换拼音和粤拼输入。切换输出用 1 简体、2 粤语、3 英文、4 繁体。", 13)
         self.c.showPage()
@@ -227,9 +227,9 @@ class Guide:
                    "改好后点「保存并试用」或「保存设置」。", limit=405, size=13.5, leading=18)
         self.text(LEFT, 423, "隐私与密钥", 17, "Heading", INK)
         self.lines(LEFT, 445, "密钥按地址和接口格式分别保存在本机钥匙串。",
-                   "云端翻译会发送选好的文字和读音。对选区执行",
-                   "云端润色或翻译时会发送选中文字。不保存原文、",
-                   "读音和译文，也不读取或发送密码框里的内容。", limit=405, size=13.5, leading=18)
+                   "云端接收选中文字、场景说明和打字时的读音。",
+                   "全选后默认自动翻译，确认替换前会发送，可在设置关闭。",
+                   "本机翻译不外发。密码框不读取，原文和译文不保存。", limit=405, size=13.5, leading=18)
         for y, question, answers in [
             (196, "如何下载 Apple 语言包？", (
                 "选「Apple 本地翻译」后，缺少语言包时才会显示",
