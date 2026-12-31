@@ -3,6 +3,7 @@
 #include <cstdio>
 #include "Settings.h"
 #include "SettingsShots.h"
+#include "Anchor.h"
 namespace settings {
 inline void beforeConfigure() {}
 inline void apply(const Options& o){current=o;}
@@ -19,6 +20,13 @@ INT_PTR CALLBACK exercise(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
     auto scene=provider%4;
     REQUIRE(GetPropW(GetDlgItem(w,210),L"Retongue.Secret"));
     if(reopen) {
+        REQUIRE(current.translationEnabled==(provider!=0));
+        REQUIRE(current.to==3 && current.effectiveTo()==(provider?3u:current.from));
+        REQUIRE(IsDlgButtonChecked(w,216)==(provider?BST_CHECKED:BST_UNCHECKED));
+        if(!provider) {
+            REQUIRE(field(w,220)==L"翻译已关闭，仅打字");
+            SendDlgItemMessageW(w,216,BM_CLICK,0,0);
+        }
         REQUIRE(choice(w,206)==provider && selectedScene(w)==scene);
         REQUIRE(field(w,210)==token && field(w,220)==L"已填写 API key");
         REQUIRE(IsDlgButtonChecked(w,205)==BST_CHECKED);
@@ -33,6 +41,8 @@ INT_PTR CALLBACK exercise(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         EndDialog(w,1);
         return TRUE;
     }
+    if((IsDlgButtonChecked(w,216)==BST_CHECKED)!=(provider!=0))
+        SendDlgItemMessageW(w,216,BM_CLICK,0,0);
     select(w,206,provider);
     SendMessageW(w,WM_COMMAND,MAKEWPARAM(206,CBN_SELCHANGE),0);
     REQUIRE(!!(GetWindowLongPtrW(GetDlgItem(w,208),GWL_STYLE)&ES_READONLY)==(provider!=10));
@@ -52,6 +62,11 @@ bool preview() {
     DialogDraft draft{};
     HWND w=CreateDialogParamW(nullptr,MAKEINTRESOURCEW(200),nullptr,dialog,reinterpret_cast<LPARAM>(&draft));
     if(!w)return false;
+    select(w,202,0);
+    SendMessageW(w,WM_COMMAND,MAKEWPARAM(202,CBN_SELCHANGE),0);
+    if(field(w,220)!=L"输入和输出语言相同，仅打字")return false;
+    select(w,202,3);
+    SendMessageW(w,WM_COMMAND,MAKEWPARAM(202,CBN_SELCHANGE),0);
     ShowWindow(w,SW_SHOW);
     MSG right{};
     right.hwnd=GetDlgItem(w,204);
@@ -115,7 +130,7 @@ int wmain(int argc,wchar_t** argv) {
         return put(L"provider",L"2") && put(L"scene",L"3") && put(L"sceneStyle3",L"fixture") && saveKey(profile(2),key)?0:5;
     }
     current=load();
-    if(!preview())return 6;
+    if(!anchorChecks() || !current.translationEnabled || !preview())return 6;
     for(provider=0;provider<std::size(providers);++provider) {
         for(bool verify:{false,true}) {
             reopen=verify;

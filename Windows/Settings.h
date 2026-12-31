@@ -30,6 +30,8 @@ struct Options {
     Styles styles;
     unsigned from=0,to=3,scene=0,provider=0,format=0;
     bool cloud=false,think=false;
+    bool translationEnabled=true;
+    unsigned effectiveTo() const {return translationEnabled?to:from;}
     wstring url,model;
 };
 inline Options current;
@@ -96,6 +98,7 @@ inline Options profile(unsigned p) {
 inline Options load() {
     Options o=profile(number(L"provider",0,static_cast<unsigned>(std::size(providers))));
     o.from=number(L"from",0,4); o.to=number(L"to",3,4); o.scene=number(L"scene",0,4);
+    o.translationEnabled=translationEnabled();
     for(size_t i=0;i<o.styles.size();++i) {
         auto style=get(L"sceneStyle"+std::to_wstring(i),L"");
         if (style.size()<=500) o.styles[i]=std::move(style);
@@ -202,6 +205,7 @@ inline INT_PTR CALLBACK dialog(HWND w,UINT msg,WPARAM wp,LPARAM lp) try {
         for(auto& p:providers) add(w,206,p.name);
         for(auto f:{L"Chat",L"Responses",L"Messages",L"Gemini"}) add(w,207,f);
         select(w,201,current.from); select(w,202,current.to);
+        CheckDlgButton(w,216,current.translationEnabled?BST_CHECKED:BST_UNCHECKED);
         CheckDlgButton(w,sceneIds[current.scene],BST_CHECKED);
         describe(w,draft->styles);
         select(w,206,current.provider);
@@ -217,7 +221,8 @@ inline INT_PTR CALLBACK dialog(HWND w,UINT msg,WPARAM wp,LPARAM lp) try {
     if(msg!=WM_COMMAND) return FALSE;
     unsigned id=LOWORD(wp),action=HIWORD(wp);
     if(id==IDCANCEL){EndDialog(w,0);return TRUE;}
-    if(id==210 && action==EN_CHANGE){view::status(w);return TRUE;}
+    if((id==210 && action==EN_CHANGE) || (id==216 && action==BN_CLICKED) ||
+       ((id==201 || id==202) && action==CBN_SELCHANGE)){view::status(w);return TRUE;}
     for(int radio:sceneIds) if(id==static_cast<unsigned>(radio) && action==BN_CLICKED) {
         describe(w,draft->styles);
         return TRUE;
@@ -234,7 +239,7 @@ inline INT_PTR CALLBACK dialog(HWND w,UINT msg,WPARAM wp,LPARAM lp) try {
         }
         return TRUE;
     }
-    if(id==203){auto old=choice(w,201); select(w,201,choice(w,202));select(w,202,old);return TRUE;}
+    if(id==203){auto old=choice(w,201); select(w,201,choice(w,202));select(w,202,old);view::status(w);return TRUE;}
     if(id==206 && action==CBN_SELCHANGE) {
         auto p=choice(w,206); if(p<std::size(providers))fill(w,profile(p));return TRUE;
     }
@@ -246,6 +251,7 @@ inline INT_PTR CALLBACK dialog(HWND w,UINT msg,WPARAM wp,LPARAM lp) try {
     Options o;
     o.styles=draft->styles;
     o.from=choice(w,201);o.to=choice(w,202);o.scene=selectedScene(w);
+    o.translationEnabled=IsDlgButtonChecked(w,216)==BST_CHECKED;
     o.provider=choice(w,206); o.format=choice(w,207); o.think=IsDlgButtonChecked(w,205)==BST_CHECKED;
     o.url=field(w,208); o.model=field(w,209);
     auto key=field(w,210);
@@ -262,6 +268,7 @@ inline INT_PTR CALLBACK dialog(HWND w,UINT msg,WPARAM wp,LPARAM lp) try {
         && put(L"model"+suffix,o.model) && put(L"think"+suffix,o.think?L"1":L"0")
         && (o.provider!=10 || (put(L"url",o.url) && put(L"format",std::to_wstring(o.format))))
         && put(L"from",std::to_wstring(o.from)) && put(L"to",std::to_wstring(o.to))
+        && put(L"translationEnabled",o.translationEnabled?L"1":L"0")
         && put(L"scene",std::to_wstring(o.scene)) && put(L"provider",suffix);
     SecureZeroMemory(key.data(),key.size()*2);
     for(size_t i=0;ok && i<o.styles.size();++i) {

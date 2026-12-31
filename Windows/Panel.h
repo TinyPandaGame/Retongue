@@ -13,6 +13,8 @@ class Panel {
     Hit hits[8]{};
     unsigned count{};
     int pad=10;
+    UINT fontDpi{};
+    SIZE content{};
     ULONG selected=0;
     using Action=void(*)(void*,ULONG);
     Action action{};
@@ -44,6 +46,10 @@ class Panel {
             }
             SelectObject(dc,old);EndPaint(w,&ps);return 0;
         }
+        if(msg==WM_TIMER && wp==2 && p.action){
+            KillTimer(w,2);
+            p.action(p.target,refreshLayout);return 0;
+        }
         if(msg==WM_TIMER && wp==1 && p.action){
             p.action(p.target,260);return 0;
         }
@@ -57,9 +63,11 @@ class Panel {
         return DefSubclassProc(w,msg,wp,lp);
     }
 public:
+    static constexpr ULONG refreshLayout=0xffffu;
     void close(){
         if(window){
             KillTimer(window,1);
+            KillTimer(window,2);
             RemovePropW(window,L"Retongue.Candidates");
             RemoveWindowSubclass(window,onMessage,1);
             DestroyWindow(window);window=nullptr;
@@ -75,8 +83,12 @@ public:
                 WS_POPUP|WS_BORDER|SS_NOTIFY,0,0,1,1,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
             if(!window || !SetWindowSubclass(window,onMessage,1,reinterpret_cast<DWORD_PTR>(this))){close();return;}
             SetPropW(window,L"Retongue.Candidates",reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(1)));
-            UINT dpi=host?GetDpiForWindow(host):96;
-            if(!dpi)dpi=96;
+        }
+        UINT dpi=host?GetDpiForWindow(host):96;
+        if(!dpi)dpi=96;
+        if(!font || dpi!=fontDpi) {
+            if(font)DeleteObject(font);
+            fontDpi=dpi;
             pad=MulDiv(10,static_cast<int>(dpi),96);
             font=CreateFontW(-MulDiv(16,static_cast<int>(dpi),96),0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,
                 DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Microsoft YaHei UI");
@@ -98,17 +110,24 @@ public:
             start=next;
         } while(start && *start && count<8);
         SelectObject(dc,old);ReleaseDC(window,dc);
+        content=size;
+        moveTo(anchor);
+        InvalidateRect(window,nullptr,FALSE);
+        if(flags&1) SetTimer(window,1,100,nullptr); else KillTimer(window,1);
+        SetTimer(window,2,55,nullptr);
+    }
+    void moveTo(RECT anchor) {
+        if(!window)return;
+        if(anchor.bottom<=anchor.top){ShowWindow(window,SW_HIDE);return;}
         MONITORINFO mi{};mi.cbSize=sizeof(mi);
         GetMonitorInfoW(MonitorFromRect(&anchor,MONITOR_DEFAULTTONEAREST),&mi);
         auto bounds=mi.rcWork;
-        int width=std::min<int>(size.cx+pad*2+2,static_cast<int>(bounds.right-bounds.left));
-        int height=size.cy+2*pad;
+        int width=std::min<int>(content.cx+pad*2+2,static_cast<int>(bounds.right-bounds.left));
+        int height=content.cy+2*pad;
         int x=std::max<int>(bounds.left,std::min<int>(anchor.left,bounds.right-width));
         int y=anchor.bottom+4;
         if(y+height>bounds.bottom)y=anchor.top-height-4;
         y=std::max<int>(bounds.top,std::min<int>(y,bounds.bottom-height));
         SetWindowPos(window,HWND_TOPMOST,x,y,width,height,SWP_NOACTIVATE|SWP_SHOWWINDOW);
-        InvalidateRect(window,nullptr,FALSE);
-        if(flags&1) SetTimer(window,1,100,nullptr); else KillTimer(window,1);
     }
 };

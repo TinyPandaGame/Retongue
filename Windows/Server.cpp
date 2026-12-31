@@ -9,8 +9,8 @@ namespace {
 Identity owner;
 using Id = std::tuple<ULONG_PTR,LONGLONG,LONGLONG>;
 struct Item {
-    Editor* state=rt_create(settings::current.from,settings::current.to,settings::current.scene,
-                            settings::current.cloud,dictionary::lookup,
+    Editor* state=rt_create(settings::current.from,settings::current.effectiveTo(),settings::current.scene,
+                            settings::current.translationEnabled && settings::current.cloud,dictionary::lookup,
                             utf8(settings::current.styles[settings::current.scene]).c_str());
     ~Item(){rt_drop(state);}
     Item()=default;

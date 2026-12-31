@@ -2,6 +2,8 @@
 // COM factory adapted from ds-input windows/dllmain.cpp. See LICENSE.ds-input.txt.
 #include "Client.h"
 #include "Panel.h"
+#include "PanelAnchor.h"
+#include "Profiles.h"
 #include "Identifiers.h"
 #include <initguid.h>
 #include <inputscope.h>
@@ -120,6 +122,8 @@ class Service final : public ITfTextInputProcessorEx, public ITfKeyEventSink,
     ComPtr<ITfComposition> comp;
     Request request{};
     Panel panel;
+    PanelAnchor<RECT> anchor;
+    HWND anchorHost{};
     ULONG lastFlags{};
     bool selection=false;
     bool busy=false;
@@ -132,8 +136,60 @@ class Service final : public ITfTextInputProcessorEx, public ITfKeyEventSink,
         ComPtr<ITfContext> top;
         if(FAILED(self->mgr->GetFocus(&doc)) || !doc || FAILED(doc->GetTop(&top)) ||
             top.Get()!=ctx.Get() || disabled(ctx.Get()) || disabled(self->mgr.Get())) self->finish(false);
-        else {BOOL used=FALSE;self->dispatch(ctx.Get(),key,false,&used);}
+        else if(key==Panel::refreshLayout) {
+            ComPtr<Edit> edit;
+            edit.Attach(new(std::nothrow) Edit);
+            if(edit) {
+                edit->action=refresh;
+                edit->data=self;
+                HRESULT result=E_FAIL;
+                self->busy=true;
+                ctx->RequestEditSession(self->tid,edit.Get(),TF_ES_SYNC|TF_ES_READ,&result);
+                self->busy=false;
+                edit->action=nullptr;
+            }
+        } else {BOOL used=FALSE;self->dispatch(ctx.Get(),key,false,&used);}
         self->Release();
+    }
+    static bool screenRect(HWND host,RECT& r) {
+        POINT a{r.left,r.top},b{r.right,r.bottom};
+        if(!host || !ClientToScreen(host,&a) || !ClientToScreen(host,&b))return false;
+        r={a.x,a.y,b.x,b.y};
+        return true;
+    }
+    RECT locate(ITfContext* ctx,TfEditCookie ec,ITfRange* range,HWND host) {
+        if(host!=anchorHost){anchor={};anchorHost=host;}
+        ComPtr<ITfContextView> view;
+        RECT bounds{},text{},caret{};
+        BOOL clipped=FALSE;
+        if(SUCCEEDED(ctx->GetActiveView(&view)) && view) {
+            if(view->GetScreenExt(&bounds)!=S_OK)bounds={};
+            if(view->GetTextExt(ec,range,&text,&clipped)!=S_OK || clipped)text={};
+        }
+        RECT client{};
+        if(host && GetClientRect(host,&client) && screenRect(host,client) && anchor.valid(client)) {
+            RECT intersection{};
+            if(anchor.valid(bounds) && IntersectRect(&intersection,&bounds,&client))bounds=intersection;
+            else bounds=client;
+        }
+        GUITHREADINFO info{};info.cbSize=sizeof(info);
+        if(host && GetGUIThreadInfo(GetCurrentThreadId(),&info) && info.hwndCaret &&
+            (host==info.hwndCaret || IsChild(host,info.hwndCaret)) && screenRect(info.hwndCaret,info.rcCaret))
+            caret=info.rcCaret;
+        return anchor.resolve(bounds,text,caret);
+    }
+    // A host may finish laying out the newly written range after the write lock is released.
+    static HRESULT refresh(void* data,TfEditCookie ec) {
+        auto& self=*static_cast<Service*>(data);
+        auto ctx=self.context;
+        auto current=self.comp;
+        ComPtr<ITfRange> range;
+        if(!ctx || !current || !safe(ctx.Get(),ec) || current->GetRange(&range)!=S_OK || !range ||
+            (!self.selection && FAILED(range->Collapse(ec,TF_ANCHOR_END))))return S_FALSE;
+        auto host=GetFocus();
+        if(self.comp.Get()==current.Get() && self.anchorHost==host)
+            self.panel.moveTo(self.locate(ctx.Get(),ec,range.Get(),host));
+        return S_OK;
     }
     static bool paste(Request& req) {
         if(IsClipboardFormatAvailable(CF_HDROP) || !IsClipboardFormatAvailable(CF_UNICODETEXT))return false;
@@ -159,6 +215,7 @@ class Service final : public ITfTextInputProcessorEx, public ITfKeyEventSink,
 
     void forget(bool notify) {
         panel.close();lastFlags=0;selection=false;
+        anchor={};anchorHost=nullptr;
         Request old=request;
         request={};
         if (notify && old.serial) {
@@ -243,19 +300,8 @@ class Service final : public ITfTextInputProcessorEx, public ITfKeyEventSink,
             ctx->SetSelection(ec,1,&sel);
         }
         if (!reply.finished && comp) {
-            ComPtr<ITfContextView> view;
-            HWND host=GetFocus();RECT rect{};BOOL clipped=FALSE;
-            bool anchored=false;
-            if(SUCCEEDED(ctx->GetActiveView(&view)) && view){
-                auto hr=view->GetTextExt(ec,range.Get(),&rect,&clipped);
-                anchored=SUCCEEDED(hr) && !clipped && rect.bottom>rect.top;
-            }
-            if(!anchored) {
-                POINT pt{};
-                if(GetCaretPos(&pt) && host)ClientToScreen(host,&pt);
-                else GetCursorPos(&pt);
-                rect={pt.x,pt.y,pt.x+1,pt.y+20};
-            }
+            HWND host=GetFocus();
+            RECT rect=locate(ctx,ec,range.Get(),host);
             if(selection && (reply.flags&8)){
                 wchar_t preview[384]{};
                 StringCchPrintfW(preview,384,L"回车替换 · Esc 取消    %.*s",static_cast<int>(std::min<ULONG>(reply.length,340)),reply.text);
@@ -295,6 +341,10 @@ class Service final : public ITfTextInputProcessorEx, public ITfKeyEventSink,
             if(ctrl && !shift && vk=='V' && (active || alt) && !selection)key=256;
             else if(ctrl && alt && !shift && !active && (vk=='T'||vk=='P'))key=vk=='T'?261:262;
             else return S_OK;
+            if(!settings::translationEnabled()) {
+                if(active && !test)finish();
+                return S_OK;
+            }
         } else if(active && selection && vk==VK_ESCAPE){if(!test)finish();*eaten=TRUE;return S_OK;}
         else if(active && vk==VK_ESCAPE)key=27;
         else if(active && vk==VK_RETURN)key=shift?259:13;
