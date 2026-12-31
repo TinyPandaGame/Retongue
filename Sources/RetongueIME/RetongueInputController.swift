@@ -26,6 +26,17 @@ final class RetongueInputController: IMKInputController {
     private var edit: SelectionEdit?
     private var editVisible = false
     private var editWatch: Task<Void, Never>?
+    private var autoSelection = AutoSelection()
+    private var selectionPoll: Task<Void, Never>?
+    private var hostPID: pid_t?
+    private struct AutomaticPreview {
+        let cloudNotBefore = ContinuousClock.now + .milliseconds(500)
+        let range: NSRange
+        let keys: UInt32
+        let version: Int
+        let showHint: Bool
+    }
+    private var automatic: AutomaticPreview?
 
     override init!(server: IMKServer!, delegate: Any!, client inputClient: Any!) {
         super.init(server: server, delegate: delegate, client: inputClient)
@@ -228,6 +239,7 @@ final class RetongueInputController: IMKInputController {
 
     @objc private func settingsChanged() {
         guard active else { return }
+        autoSelection.interrupt()
         cancelSelection()
         if IsSecureEventInputEnabled() { discard(); return }
         if input?.pair == service.direction {
@@ -281,6 +293,7 @@ final class RetongueInputController: IMKInputController {
         resetAnchor()
         activeClient = sender as? any IMKTextInput
         active = true
+        startSelectionPoll()
         RetongueApplicationDelegate.presentSetupIfNeeded()
         if IsSecureEventInputEnabled() { discard(); return }
         ensureInput()
@@ -288,12 +301,14 @@ final class RetongueInputController: IMKInputController {
     }
 
     override func deactivateServer(_ sender: Any!) {
+        stopSelectionPoll()
         finishNow(sender)
         active = false
         activeClient = nil
     }
 
     override func inputControllerWillClose() {
+        stopSelectionPoll()
         active = false
         activeClient = nil
         discard()
@@ -358,6 +373,7 @@ final class RetongueInputController: IMKInputController {
     }
 
     private func discard() {
+        autoSelection.interrupt()
         input?.clear()
         displayed = ""
         stop()
@@ -380,8 +396,84 @@ final class RetongueInputController: IMKInputController {
             && displayed.isEmpty && input?.state.phase == .idle
     }
 
+    // Notes handles Command shortcuts itself. Observe the aggregate count only,
+    // without a key tap, clipboard access or reading any key's contents.
+    private var keyCount: UInt32 {
+        CGEventSource.counterForEventType(.combinedSessionState, eventType: .keyDown)
+    }
+
+    private var canAutoTranslate: Bool {
+        let enabled = UserDefaults.standard.object(forKey: AutoSelection.preferenceKey) as? Bool ?? true
+        guard enabled, active, let hostPID, let app = NSWorkspace.shared.frontmostApplication,
+              app.processIdentifier == hostPID, app.bundleIdentifier != "com.google.Chrome",
+              app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return false }
+        return AutoSelection.Conditions(
+            enabled: enabled,
+            active: active, selected: RetongueApplication.sourceSelected,
+            idle: displayed.isEmpty && input?.state.phase == .idle && input?.pair == service.direction
+                && hostCommit == nil && pasteWatch == nil,
+            secure: IsSecureEventInputEnabled(), settings: SettingsWindow.shared.isEditing,
+            pair: service.direction
+        ).allowed
+    }
+
+    private func stopSelectionPoll() {
+        selectionPoll?.cancel()
+        selectionPoll = nil
+        hostPID = nil
+        autoSelection = AutoSelection()
+    }
+
+    private func startSelectionPoll() {
+        stopSelectionPoll()
+        hostPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        selectionPoll = Task { [weak self] in
+            while !Task.isCancelled {
+                guard self?.active == true else { return }
+                self?.pollSelection()
+                let delay = self?.autoSelection.waiting == true || self?.automatic != nil ? 50 : 125
+                do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+            }
+        }
+    }
+
+    private func pollSelection() {
+        if let preview = automatic {
+            if !validPreview(preview) { cancelSelection() }
+            return
+        }
+        if input == nil, AppEnvironment.shared.runtime != nil, !IsSecureEventInputEnabled(),
+           !SettingsWindow.shared.isEditing { ensureInput() }
+        guard !editVisible, edit == nil, canAutoTranslate, let client = activeClient else {
+            autoSelection.interrupt()
+            return
+        }
+        let range = client.selectedRange()
+        let length = range.length > 0 && range.length <= AutoSelection.limit && range.location == 0
+            ? client.length() : 0
+        let keys = keyCount
+        guard !Task.isCancelled, autoSelection.observe(range, length: length, keys: keys,
+                                                       now: ProcessInfo.processInfo.systemUptime)
+        else { return }
+        let preview = AutomaticPreview(range: range, keys: keys, version: service.version,
+            showHint: !UserDefaults.standard.bool(forKey: AutoSelection.hintKey))
+        guard validPreview(preview) else { return }
+        beginSelection(.translate, automatic: preview)
+    }
+
+    private func validPreview(_ preview: AutomaticPreview, confirming: Bool = false) -> Bool {
+        guard canAutoTranslate, let client = activeClient, service.version == preview.version,
+              client.selectedRange() == preview.range,
+              AutoSelection.full(preview.range, length: client.length()),
+              canAutoTranslate, let owner = activeClient, (owner as AnyObject) === (client as AnyObject)
+        else { return false }
+        return keyCount &- preview.keys <= (confirming ? 1 : 0)
+    }
+
     private func cancelSelection() {
-        guard editVisible || edit != nil else { return }
+        guard editVisible || edit != nil || automatic != nil else { return }
+        automatic = nil
+        autoSelection.interrupt()
         editWatch?.cancel()
         editWatch = nil
         editVisible = false
@@ -397,35 +489,60 @@ final class RetongueInputController: IMKInputController {
         return value?.string
     }
 
-    private func unchanged(_ request: SelectionEdit) -> Bool {
+    private func unchanged(_ request: SelectionEdit, confirming: Bool = false) -> Bool {
         guard edit === request, canEdit, let client = activeClient else { return false }
+        if let automatic, !validPreview(automatic, confirming: confirming) { return false }
         let matches = request.matches(client as AnyObject, range: client.selectedRange(), allowed: canEdit) {
             selectedText(client, $0)
         }
         return matches && edit === request && canEdit
+            && (automatic.map { validPreview($0, confirming: confirming) } ?? true)
     }
 
-    private func beginSelection(_ action: SelectionAction) {
+    private func beginSelection(_ action: SelectionAction, automatic preview: AutomaticPreview? = nil) {
         cancelSelection()
+        autoSelection.interrupt()
         if IsSecureEventInputEnabled() { discard(); return }
-        guard canEdit, let client = activeClient else { NSSound.beep(); return }
+        guard canEdit, let client = activeClient else {
+            if preview == nil { NSSound.beep() }
+            return
+        }
         let range = client.selectedRange()
         guard canEdit else { return }
+        if let preview {
+            guard range == preview.range, validPreview(preview),
+                  !autoSelection.promptedForService || service.hasKey || service.prefersApple
+                    || service.direction.canUseWithoutKey else { return }
+        }
         resetAnchor()
         captureCaretAnchor(client: client)
         if action == .translate && service.direction.direct {
+            guard preview == nil else { return }
             selectionFailure("输入和输出语言相同，请切换方向或选择润色")
             return
         }
         do {
-            let request = try SelectionEdit(client as AnyObject, range: range, allowed: canEdit) {
-                selectedText(client, $0)
+            let request = try SelectionEdit(client as AnyObject, range: range, allowed: canEdit,
+                                            automatic: preview != nil) { range in
+                if let preview, !validPreview(preview) { return nil }
+                guard let value = selectedText(client, range) else { return nil }
+                if let preview {
+                    guard validPreview(preview), autoSelection.accepts(value, source: service.direction.source)
+                    else { return nil }
+                }
+                return value
             }
             guard canEdit, let session, session.setLanguages(service.direction) else {
+                guard preview == nil else { return }
                 selectionFailure("无法启动服务，请检查语言设置")
                 return
             }
             edit = request
+            automatic = preview
+            if preview != nil {
+                processSelection(request, action)
+                return
+            }
             let version = service.version
             editWatch = Task { [weak self, weak request] in
                 while !Task.isCancelled {
@@ -440,8 +557,10 @@ final class RetongueInputController: IMKInputController {
             }
             processSelection(request, action)
         } catch let error as SelectionEdit.Failure {
+            guard preview == nil else { return }
             selectionFailure(error.hint)
         } catch {
+            guard preview == nil else { return }
             selectionFailure("无法获取选中文字")
         }
     }
@@ -465,7 +584,8 @@ final class RetongueInputController: IMKInputController {
         let current = request.completed
         showSelection(title, detail: "\(detail)  ·  \(current + 1) / \(request.count)", working: true)
         guard edit === request else { return }
-        session.translate(text: part, reading: "", polish: action == .polish, onRoute: {
+        session.translate(text: part, reading: "", polish: action == .polish,
+                          cloudNotBefore: automatic?.cloudNotBefore, onRoute: {
             [weak self, weak request] _ in
             guard let self, let request, self.edit === request else { return }
             if !self.unchanged(request) { self.cancelSelection() }
@@ -473,6 +593,9 @@ final class RetongueInputController: IMKInputController {
             guard final, let self, let request, self.edit === request, request.completed == current else { return }
             guard self.unchanged(request) else { self.cancelSelection(); return }
             if error {
+                if self.automatic != nil, self.session?.currentRoute == .needsService {
+                    self.autoSelection.markServicePrompt()
+                }
                 let hint = value.replacingOccurrences(of: "回车重试", with: "按 \(action.shortcut) 重试")
                 self.selectionFailure(hint)
                 return
@@ -486,7 +609,9 @@ final class RetongueInputController: IMKInputController {
     }
 
     private func selectionFailure(_ message: String) {
+        let preview = automatic
         cancelSelection()
+        automatic = preview
         showSelection("原文已保留", detail: message)
     }
 
@@ -494,8 +619,15 @@ final class RetongueInputController: IMKInputController {
         guard canEdit, let client = activeClient else { cancelSelection(); return }
         let anchor = lastValidAnchor ?? NSRect(origin: NSEvent.mouseLocation, size: .zero)
         editVisible = true
+        var subtitle = detail
+        if automatic?.showHint == true {
+            subtitle += "\n可以在设置里关闭全选自动翻译。"
+            if !UserDefaults.standard.bool(forKey: AutoSelection.hintKey) {
+                UserDefaults.standard.set(true, forKey: AutoSelection.hintKey)
+            }
+        }
         SelectionPanel.shared.show(owner: self, anchor: anchor, level: client.windowLevel(),
-            title: title, detail: detail, result: result, working: working,
+            title: title, detail: subtitle, result: result, working: working,
             cancel: { [weak self] in self?.cancelSelection() },
             confirm: { [weak self, weak request = edit] in
                 guard let self, let request, self.edit === request else { return }
@@ -504,10 +636,13 @@ final class RetongueInputController: IMKInputController {
     }
 
     private func confirmSelection() {
-        guard let request = edit, let result = request.result, unchanged(request),
+        guard let request = edit, let result = request.result, unchanged(request, confirming: true),
               let client = activeClient else { cancelSelection(); return }
+        let preview = automatic
         cancelSelection()
         guard canEdit, client.selectedRange() == request.range else { return }
+        if let preview, !validPreview(preview, confirming: true) { return }
+        autoSelection.replaced(result)
         client.insertText(result, replacementRange: request.range)
     }
 
@@ -521,8 +656,23 @@ final class RetongueInputController: IMKInputController {
         activeClient = client
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         active = true
+        if selectionPoll == nil { startSelectionPoll() }
         guard let input = ensureInput() else { return false }
         let held = flags.intersection([.command, .control, .option, .shift])
+        if held != [.command] || event.keyCode != 0 {
+            if event.isARepeat { autoSelection.interrupt() }
+            else { autoSelection.handledKey(keys: keyCount, now: ProcessInfo.processInfo.systemUptime) }
+        }
+        if automatic != nil {
+            if held.isEmpty && event.keyCode == 53 { cancelSelection(); return true }
+            if held.isEmpty && (event.keyCode == 36 || event.keyCode == 76) {
+                if edit?.result != nil { confirmSelection() }
+                else if edit == nil { cancelSelection() }
+                return true
+            }
+            cancelSelection()
+            guard held == [.control, .option], SelectionAction(keyCode: event.keyCode) != nil else { return false }
+        }
         let composing = input.state.phase != .idle && !displayed.isEmpty
         if !editVisible, !input.pair.direct, InlinePaste.shouldInsert(event.keyCode, held, composing: composing) {
             if event.isARepeat { return true }
@@ -577,6 +727,7 @@ final class RetongueInputController: IMKInputController {
             return false
         case .commit(let text):
             end(text, in: client)
+            if !text.isEmpty { autoSelection.committed() }
         case .render:
             guard previous != input.state.revision else { return true }
             timer?.cancel()

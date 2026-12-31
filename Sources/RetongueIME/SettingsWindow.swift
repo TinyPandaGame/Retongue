@@ -64,6 +64,7 @@ enum SettingsProvider: Hashable {
 
 struct SettingsForm: View {
     @AppStorage(InputStatusMenu.preferenceKey) private var showStatusMenu = true
+    @AppStorage(AutoSelection.preferenceKey) private var autoTranslateAll = true
     private let service: TranslationService
     @State private var pair: LanguagePair
     @State private var scene: TranslationScene
@@ -154,6 +155,15 @@ struct SettingsForm: View {
                 language("输出", selection: $pair.target, input: false)
             }
             Text(directionHint).font(.callout).foregroundStyle(.secondary)
+            if onSaved == nil {
+                HStack(spacing: 12) {
+                    Toggle("全选后自动翻译", isOn: $autoTranslateAll)
+                        .toggleStyle(.switch).controlSize(.small)
+                        .accessibilityIdentifier("Retongue.AutoTranslateAll")
+                    Text("全选后，这段文字会发送到你选的翻译服务。使用本机翻译时不会发送。")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
             Divider()
             if localSetup {
                 Label("当前方向无需 API key，文字和读音留在本机。", systemImage: "lock")

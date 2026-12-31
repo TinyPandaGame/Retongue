@@ -280,6 +280,7 @@ final class RetongueTranslationSession {
     /// Only explicit cloud configuration or an unsupported local direction can go online.
     /// Missing packages, cancellation and runtime failures never retry on the network.
     func translate(text: String, reading: String, alternative: Bool = false, polish: Bool = false,
+                   cloudNotBefore: ContinuousClock.Instant? = nil,
                    onRoute: @escaping @MainActor (TranslationRoute) -> Void = { _ in },
                    deliver: @escaping @MainActor (String, Bool, Bool) -> Void) {
         pending?.cancel()
@@ -294,6 +295,11 @@ final class RetongueTranslationSession {
                 route = !owner.prefersApple && owner.hasKey ? .cloud(fallback: false) : .needsService
             } else {
                 route = await owner.route(for: pair)
+            }
+            // Some hosts consume Copy and WindowServer batches its key count.
+            // Give it one update interval before the final onRoute selection check.
+            if case .cloud = route, let cloudNotBefore {
+                do { try await Task.sleep(until: cloudNotBefore, clock: .continuous) } catch { return }
             }
             guard let self, !Task.isCancelled, generation == owner.version, !IsSecureEventInputEnabled() else { return }
             self.currentRoute = route
