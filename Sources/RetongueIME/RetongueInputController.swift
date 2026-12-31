@@ -659,7 +659,11 @@ final class RetongueInputController: IMKInputController {
         if selectionPoll == nil { startSelectionPoll() }
         guard let input = ensureInput() else { return false }
         let held = flags.intersection([.command, .control, .option, .shift])
-        if held != [.command] || event.keyCode != 0 {
+        if held == [.command] && event.keyCode == 0 {
+            if !event.isARepeat, canAutoTranslate, !editVisible {
+                autoSelection.willSelectAll(keys: keyCount)
+            }
+        } else {
             if event.isARepeat { autoSelection.interrupt() }
             else { autoSelection.handledKey(keys: keyCount, now: ProcessInfo.processInfo.systemUptime) }
         }

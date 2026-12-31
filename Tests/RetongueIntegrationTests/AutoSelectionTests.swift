@@ -105,6 +105,41 @@ final class AutoSelectionTests: XCTestCase {
         }
     }
 
+    func testFirstKeystrokeBeforeFirstPollThenImmediateSelectAllInNotes() {
+        // Notes can deliver the first key before the controller has seen a caret.
+        // The system publishes the first three key-downs together, then the
+        // other four (including Shift-Return) in the same batch as Cmd-A.
+        for moveFirst in [false, true] {
+            for copied: UInt32 in [0, 1] {
+                var state = AutoSelection()
+                if moveFirst {
+                    XCTAssertFalse(state.observe(caret, length: 4, keys: 100, now: 0.8))
+                }
+                for (i, keys) in [100, 100, 100, 103, 103, 103, 103].enumerated() {
+                    state.handledKey(keys: UInt32(keys), now: 1 + Double(i) * 0.09)
+                }
+                state.committed()
+                let selected = NSRange(location: 0, length: 2)
+                XCTAssertFalse(state.observe(selected, length: 2, keys: 103, now: 1.67))
+                XCTAssertFalse(state.observe(selected, length: 2, keys: 108 + copied, now: 1.72))
+                XCTAssertEqual(state.observe(selected, length: 2, keys: 108 + copied, now: 2.2),
+                               copied == 0, "moved first: \(moveFirst), extra key: \(copied)")
+                XCTAssertFalse(state.observe(selected, length: 2, keys: 108 + copied, now: 3))
+            }
+        }
+    }
+
+    func testCommandAIsFirstEventWithoutPriorCaretSample() {
+        var state = AutoSelection()
+        state.willSelectAll(keys: 30)
+        XCTAssertFalse(state.observe(all, length: 4, keys: 31, now: 1))
+        XCTAssertTrue(state.observe(all, length: 4, keys: 31, now: 1.51))
+        state.interrupt()
+        state.willSelectAll(keys: 32)
+        XCTAssertFalse(state.observe(all, length: 4, keys: 32, now: 2))
+        XCTAssertFalse(state.observe(all, length: 4, keys: 32, now: 3))
+    }
+
     func testAutomaticLimitCheckedBeforeReadingAndManualLimitUnchanged() throws {
         let client = NSObject()
         let text = String(repeating: "到", count: 280)

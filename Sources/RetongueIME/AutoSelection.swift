@@ -17,13 +17,13 @@ struct AutoSelection {
     }
 
     private enum Phase {
-        case blocked
+        case initial, blocked
         case armed(UInt32)
         case waiting(NSRange, UInt32, TimeInterval)
     }
 
-    private var phase = Phase.blocked
-    private var keyFloor: UInt32 = 0
+    private var phase = Phase.initial
+    private var keyFloor: UInt32?
     private var floorUntil: TimeInterval = 0
     private var lastReplacement: Int?
     private(set) var promptedForService = false
@@ -35,18 +35,27 @@ struct AutoSelection {
 
     mutating func interrupt() { phase = .blocked }
 
+    // An explicit Cmd-A may be the very first event of an IMK session.
+    // Merely activating on an existing selection must never send it.
+    mutating func willSelectAll(keys: UInt32) {
+        if case .initial = phase { phase = .armed(keys) }
+    }
+
     // IMK sees typing synchronously. A single WindowServer update may later
     // include the last syllable, Shift-Return and Cmd-A together.
     mutating func handledKey(keys: UInt32, now: TimeInterval) {
         interrupt()
-        if now > floorUntil { keyFloor = min(keyFloor, keys) }
-        keyFloor = max(keys, keyFloor &+ 1)
+        // Before the first idle poll, the counter is already nonzero and
+        // still excludes the key IMK is currently handling.
+        let previous = keyFloor ?? keys
+        let baseline = now > floorUntil ? min(previous, keys) : previous
+        keyFloor = max(keys, baseline &+ 1)
         floorUntil = now + 0.6
     }
 
     mutating func committed() {
         lastReplacement = nil
-        phase = .armed(keyFloor)
+        if let keyFloor { phase = .armed(keyFloor) }
     }
 
     mutating func replaced(_ text: String) {
@@ -65,16 +74,17 @@ struct AutoSelection {
             // An unavailable document length must not arm an existing selection.
             if range.location != NSNotFound && (range.length == 0 || range.location > 0 ||
                 (length > 0 && range.length < length && length != NSNotFound)) {
-                keyFloor = now > floorUntil ? keys : max(keys, keyFloor)
-                floorUntil = keyFloor == keys ? now + 0.6 : floorUntil
-                phase = .armed(keyFloor)
+                let baseline = now > floorUntil ? keys : max(keys, keyFloor ?? keys)
+                keyFloor = baseline
+                if baseline == keys { floorUntil = now + 0.6 }
+                phase = .armed(baseline)
             } else {
                 interrupt()
             }
             return false
         }
         switch phase {
-        case .blocked:
+        case .initial, .blocked:
             return false
         case .armed(let previous):
             // A menu action adds zero keys, Cmd-A adds one. Copy immediately
