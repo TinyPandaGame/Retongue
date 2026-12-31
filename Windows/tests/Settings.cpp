@@ -22,7 +22,7 @@ INT_PTR CALLBACK exercise(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
     if(reopen) {
         REQUIRE(current.translationEnabled==(provider!=0));
         REQUIRE(current.to==3 && current.effectiveTo()==(provider?3u:current.from));
-        REQUIRE(IsDlgButtonChecked(w,216)==(provider?BST_CHECKED:BST_UNCHECKED));
+        REQUIRE((IsDlgButtonChecked(w,216)==BST_CHECKED)==(provider!=0));
         if(!provider) {
             REQUIRE(field(w,220)==L"翻译已关闭，仅打字");
             SendDlgItemMessageW(w,216,BM_CLICK,0,0);
