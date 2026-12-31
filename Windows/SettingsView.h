@@ -45,9 +45,13 @@ struct View {
     ~View(){release();}
 };
 inline View* state(HWND w){return static_cast<View*>(GetPropW(w,property));}
+inline bool sameLanguage(HWND w) {
+    return SendDlgItemMessageW(w,201,CB_GETCURSEL,0,0)==SendDlgItemMessageW(w,202,CB_GETCURSEL,0,0);
+}
 inline void status(HWND w) {
     const bool filled=GetWindowTextLengthW(GetDlgItem(w,210))>0;
-    SetDlgItemTextW(w,220,filled?L"已填写 API key":L"未填 API key，只能离线打字");
+    SetDlgItemTextW(w,220,IsDlgButtonChecked(w,216)!=BST_CHECKED?L"翻译已关闭，仅打字":
+        sameLanguage(w)?L"输入和输出语言相同，仅打字":filled?L"已填写 API key":L"未填 API key，只能离线打字");
     if(auto v=state(w)) {
         wchar_t text[80]{};
         int len=GetDlgItemTextW(w,220,text,80);
@@ -118,7 +122,8 @@ inline void layout(HWND w,int dpi,bool contrast,const RECT* suggested=nullptr) {
         place(306,36,246,408,20,v.captionFont);place(307,36,268,408,20,v.captionFont);
         place(302,20,306,110,34);place(IDCANCEL,266,306,86,34);place(IDOK,362,306,98,34);
     } else {
-        place(219,68,16,162,32,v.logo);place(220,265,22,315,22,v.captionFont);status(w);
+        place(219,68,16,124,32,v.logo);place(216,196,15,124,34);
+        place(220,330,22,250,22,v.captionFont);status(w);
         place(221,36,82,76,24,v.title);
         combo(201,112,76,200);place(203,319,76,38,34);combo(202,364,76,200);
         place(222,36,150,220,24,v.title);place(212,456,144,108,34);
@@ -186,7 +191,8 @@ inline void background(HWND w,HDC dc,const View& v) {
         DrawIconEx(dc,v.px(20),v.px(14),v.mark,v.px(36),v.px(36),0,nullptr,DI_NORMAL);
         int left=v.statusLeft-v.px(14);
         RECT dot{left,v.px(27),left+v.px(8),v.px(35)};
-        auto color=GetWindowTextLengthW(GetDlgItem(w,210))?c.green:c.accent;
+        auto color=IsDlgButtonChecked(w,216)!=BST_CHECKED || sameLanguage(w)?c.muted:
+            GetWindowTextLengthW(GetDlgItem(w,210))?c.green:c.accent;
         rounded(dc,dot,color,color,v.px(4));
         if(v.custom)input(v.rect(112,356,452,34),208);
         input(v.rect(112,422+extra,408,34),210);
@@ -209,13 +215,13 @@ inline void button(HWND w,NMCUSTOMDRAW& draw,const View& v) {
     bool active=(draw.uItemState&(CDIS_HOT|CDIS_SELECTED))!=0;
     bool focused=GetFocus()==child;
     bool enabled=IsWindowEnabled(child)!=FALSE;
-    auto surface=(id==IDOK || id==IDCANCEL || id==302)?c.canvas:c.paper;
+    auto surface=(id==IDOK || id==IDCANCEL || id==302 || id==216)?c.canvas:c.paper;
     SetDCBrushColor(dc,surface);
     FillRect(dc,&r,static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
     wchar_t text[64]{};
     GetWindowTextW(child,text,64);
     auto fg=c.ink;
-    if(id==205) {
+    if(id==205 || id==216) {
         auto track=v.rect(4,7,36,20);
         auto color=checked?c.primary:(active?c.ink:c.muted);
         rounded(dc,track,checked?color:c.paper,color,v.px(10));

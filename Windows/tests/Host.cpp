@@ -37,15 +37,15 @@ struct Box {
 };
 BOOL CALLBACK checkPanel(HWND w, LPARAM p) {
         if(GetPropW(w,L"Retongue.Candidates") && IsWindowVisible(w)) {
-            *reinterpret_cast<BOOL*>(p)=TRUE;
+            *reinterpret_cast<HWND*>(p)=w;
             return FALSE;
         }
         return TRUE;
 }
-bool visiblePanel(){
-    BOOL found=FALSE;
+HWND visiblePanel(){
+    HWND found{};
     EnumThreadWindows(GetCurrentThreadId(),checkPanel,reinterpret_cast<LPARAM>(&found));
-    return found!=FALSE;
+    return found;
 }
 // No Store, SetWindowText, WM_CHAR injection or custom drawing in this test.
 void nativeEdit(ITfThreadMgr* mgr,ITfKeystrokeMgr* keys) {
@@ -162,7 +162,22 @@ int main(int argc,char** argv) {
             CHECK(SetKeyboardState(previous));
         };
         paste(FALSE);
-        for(UINT ch:{'N','I','H','A','O'})press(a,ch);
+        a.store->layoutPending=true;
+        press(a,'N');
+        a.store->textExt={86,12,86,30};
+        a.store->layoutPending=false;
+        RECT popup{};
+        for(int i=0;i<100;++i) {
+            MSG msg{};
+            while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE))DispatchMessageW(&msg);
+            auto panel=visiblePanel();
+            if(panel && GetWindowRect(panel,&popup) && popup.left==86 && popup.top==34)break;
+            Sleep(10);
+        }
+        CHECK(popup.left==86 && popup.top==34);
+        CHECK(a.store->text==L"n" && a.store->ends==0 && GetFocus()==a.store->hwnd);
+        puts("W0PASS TSF delayed layout repositions candidates without editing");
+        for(UINT ch:{'I','H','A','O'})press(a,ch);
         press(a,VK_SPACE);
         CHECK(a.store->text==L"你好");
         press(a,'A');press(a,'P');press(a,'I');press(a,VK_TAB);

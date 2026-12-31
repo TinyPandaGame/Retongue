@@ -6,6 +6,12 @@ namespace settings {
 using std::wstring;
 constexpr auto path=L"Software\\Retongue\\Windows";
 struct Provider {const wchar_t* name;const wchar_t* url;int format;const wchar_t* models[4];};
+inline bool translationEnabled() {
+    wchar_t value[2]{};
+    DWORD size=sizeof(value);
+    return RegGetValueW(HKEY_CURRENT_USER,path,L"translationEnabled",RRF_RT_REG_SZ,nullptr,value,&size)!=ERROR_SUCCESS
+        || value[0]!=L'0';
+}
 constexpr Provider providers[]={
     {L"DeepSeek",L"https://api.deepseek.com/v1",0,{L"deepseek-flash",L"deepseek-v4-pro"}},
     {L"OpenAI",L"https://api.openai.com/v1",0,{L"gpt-4.1-mini",L"gpt-4.1-nano",L"gpt-4.1",L"gpt-5-mini"}},
