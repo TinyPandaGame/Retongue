@@ -11,6 +11,8 @@ using Microsoft::WRL::ComPtr;
 struct Store final : ITextStoreACP, ITfContextOwnerCompositionSink, ITfInputScope {
     bool sensitive=false, requested=false;
     bool provideScope=true, ignoreWrite=false;
+    bool layoutPending=false;
+    RECT textExt{0,0,12,18};
     STDMETHODIMP GetInputScopes(InputScope** scopes,UINT* n) override {
         *scopes=static_cast<InputScope*>(CoTaskMemAlloc(sizeof(InputScope)));
         if (!*scopes) return E_OUTOFMEMORY;
@@ -128,7 +130,8 @@ struct Store final : ITextStoreACP, ITfContextOwnerCompositionSink, ITfInputScop
     STDMETHODIMP GetActiveView(TsViewCookie* v) override { *v=1; return S_OK; }
     STDMETHODIMP GetACPFromPoint(TsViewCookie,const POINT*,DWORD,LONG*) override { return E_NOTIMPL; }
     STDMETHODIMP GetTextExt(TsViewCookie,LONG,LONG,RECT* r,BOOL* clipped) override {
-        *clipped=FALSE; *r={0,0,12,18}; return S_OK;
+        if(layoutPending)return TS_E_NOLAYOUT;
+        *clipped=FALSE; *r=textExt; return S_OK;
     }
     STDMETHODIMP GetScreenExt(TsViewCookie,RECT* r) override { *r={0,0,300,50}; return S_OK; }
     STDMETHODIMP GetWnd(TsViewCookie,HWND* p) override { *p=hwnd; return S_OK; }
