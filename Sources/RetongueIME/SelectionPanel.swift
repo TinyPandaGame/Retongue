@@ -7,64 +7,99 @@ private final class SelectionWindow: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
-private struct SelectionCard: View {
+@MainActor
+struct SelectionCard: View {
     let title: String
     let detail: String
     let result: String?
     let working: Bool
-    let width: CGFloat
-    let heightLimit: CGFloat
+    let available: CGSize
+    var hint: String? = nil
     let cancel: () -> Void
     let confirm: () -> Void
+    @Environment(\.colorScheme) private var scheme
 
-    private var preview: some View {
-        Text(verbatim: result ?? "")
-            .font(.system(size: 15)).lineSpacing(4)
-            .frame(maxWidth: .infinity, alignment: .leading)
+    private var colors: PreviewRow.Palette { .init(dark: scheme == .dark) }
+
+    private var width: CGFloat {
+        func measure(_ text: String, size: CGFloat) -> CGFloat {
+            text.components(separatedBy: .newlines).map {
+                ceil(($0 as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: size)]).width)
+            }.max() ?? 0
+        }
+        let heading = measure(title, size: 12) + (working ? 140 : 44)
+        let metadata = measure(detail, size: 12) + (result == nil && !working ? 0 : heading)
+        let body = max(measure(hint ?? "", size: 12), measure(result ?? "", size: 15))
+        return min(424, available.width - 24, max(242, metadata + 26, body + 30))
+    }
+
+    @ViewBuilder private func action(_ label: String, key: String, primary: Bool = false,
+                                     perform: @escaping () -> Void) -> some View {
+        Button(action: perform) {
+            HStack(spacing: 5) {
+                Text(label).font(.system(size: 12, weight: .medium))
+                Text(key).font(.system(size: 11, weight: .medium)).opacity(0.8)
+            }
+            .padding(.horizontal, 10).frame(height: 26)
+            .foregroundStyle(Color(nsColor: primary ? colors.onAccent : colors.secondary))
+            .background(primary ? Color(nsColor: colors.accent) : .clear, in: RoundedRectangle(cornerRadius: 7))
+            .contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+
+    private func content(_ value: String, error: Bool) -> some View {
+        Text(verbatim: value)
+            .font(.system(size: error ? 13 : 15)).lineSpacing(3)
+            .foregroundStyle(Color(nsColor: error ? colors.error : colors.text))
             .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
+        let error = result == nil && !working
+        let limit = min(258, available.height * 0.43)
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 7) {
                 if working {
                     ProgressView().controlSize(.small)
-                } else {
-                    Image(systemName: result == nil ? "info.circle" : "text.badge.checkmark")
-                        .foregroundStyle(.secondary)
                 }
-                Text(title).font(.headline)
-                Spacer(minLength: 4)
-                if working {
-                    Button("取消  esc", action: cancel)
-                } else if result == nil {
-                    Button("关闭", action: cancel)
+                Text(title).font(.system(size: 12, weight: .semibold))
+                    .padding(.horizontal, 7).padding(.vertical, 3)
+                    .foregroundStyle(Color(nsColor: colors.badgeText))
+                    .background(Color(nsColor: colors.badge), in: RoundedRectangle(cornerRadius: 6))
+                    .fixedSize()
+                if !error {
+                    Text(verbatim: detail).font(.system(size: 12))
+                        .lineLimit(1).truncationMode(.middle)
+                        .help(detail)
                 }
+                Spacer(minLength: 0)
+                if result == nil { action(working ? "取消" : "关闭", key: "esc", perform: cancel) }
             }
-            if !detail.isEmpty {
-                Text(verbatim: detail).font(.system(size: 13))
-                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if let value = result ?? (error ? detail : nil) {
+                ViewThatFits(in: .vertical) {
+                    content(value, error: error)
+                    ScrollView { content(value, error: error).padding(.trailing, 8) }
+                        .frame(height: limit)
+                }.frame(maxHeight: limit).fixedSize(horizontal: false, vertical: true)
+            }
+            if let hint {
+                Text(verbatim: hint).font(.system(size: 12))
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if result != nil {
-                Divider()
-                ViewThatFits(in: .vertical) {
-                    preview
-                    ScrollView { preview.padding(.trailing, 8) }
-                }.frame(maxHeight: heightLimit)
-                Divider()
-                HStack {
-                    Text("仅替换选中文字").font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: 3) {
                     Spacer()
-                    Button("取消  esc", action: cancel)
-                    Button("替换  ↩", action: confirm).buttonStyle(.borderedProminent)
+                    action("取消", key: "esc", perform: cancel)
+                    action("替换", key: "↩", primary: true, perform: confirm)
                 }
             }
         }
-        .padding(16)
+        .foregroundStyle(Color(nsColor: colors.secondary))
+        .padding(.horizontal, 13).padding(.vertical, 11)
         .frame(width: width)
-        .background(Color(nsColor: .windowBackgroundColor))
-        .clipShape(RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.primary.opacity(0.14)))
+        .background(Color(nsColor: colors.paper), in: RoundedRectangle(cornerRadius: 13))
+        .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(Color(nsColor: colors.divider)))
     }
 }
 
@@ -88,13 +123,11 @@ final class SelectionPanel {
     }
 
     func show(owner: AnyObject, anchor: NSRect, level: CGWindowLevel, title: String, detail: String,
-              result: String?, working: Bool, cancel: @escaping () -> Void, confirm: @escaping () -> Void) {
+              result: String?, working: Bool, hint: String?, cancel: @escaping () -> Void, confirm: @escaping () -> Void) {
         let screen = NSScreen.screens.first { $0.frame.contains(anchor.origin) } ?? NSScreen.main
         guard let frame = screen?.visibleFrame else { cancel(); return }
-        let width = min(result == nil ? 370 : 460, frame.width - 24)
-        let heightLimit = min(280, frame.height * 0.45)
         let view = NSHostingView(rootView: SelectionCard(title: title, detail: detail, result: result,
-            working: working, width: width, heightLimit: heightLimit, cancel: cancel, confirm: confirm))
+            working: working, available: frame.size, hint: hint, cancel: cancel, confirm: confirm))
         self.owner = owner
         panel.contentView = view
         let size = view.fittingSize

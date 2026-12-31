@@ -68,10 +68,12 @@ final class RetongueInputController: IMKInputController {
         }
         item("Retongue 设置…", action: #selector(openSettings(_:)))
         menu.addItem(.separator())
-        item("粘贴到当前句  \(InlinePaste.shortcut)", action: #selector(pasteIntoComposition(_:)))
-        item("润色选中文字  \(SelectionAction.polish.shortcut)", action: #selector(polishSelection(_:)))
-        item("翻译选中文字  \(pair.label)  \(SelectionAction.translate.shortcut)", action: #selector(translateSelection(_:)))
-        menu.addItem(.separator())
+        if service.translationEnabled {
+            item("粘贴到当前句  \(InlinePaste.shortcut)", action: #selector(pasteIntoComposition(_:)))
+            item("润色选中文字  \(SelectionAction.polish.shortcut)", action: #selector(polishSelection(_:)))
+            item("翻译选中文字  \(pair.label)  \(SelectionAction.translate.shortcut)", action: #selector(translateSelection(_:)))
+            menu.addItem(.separator())
+        }
         item("交换方向  \(pair.label)", action: #selector(swapLanguages(_:)))
         for source in [true, false] {
             menu.addItem(.separator())
@@ -106,14 +108,14 @@ final class RetongueInputController: IMKInputController {
         if hostCommit == nil, reconcileHostPaste() { return false }
         guard active, let client = activeClient, let input = ensureInput(), input.canPaste,
               !requireComposition || !displayed.isEmpty,
-              !editVisible, input.pair == service.direction else { return false }
+              !editVisible, input.pair == service.inputDirection else { return false }
         let revision = input.state.revision
         let pending = hostCommit
         let caret = client.selectedRange()
         let mark = client.markedRange()
         func current() -> Bool {
             guard active, let owner = activeClient, (owner as AnyObject) === (client as AnyObject),
-                  input.state.revision == revision, input.pair == service.direction, !editVisible,
+                  input.state.revision == revision, input.pair == service.inputDirection, !editVisible,
                   !IsSecureEventInputEnabled(), !SettingsWindow.shared.isEditing else { return false }
             return client.selectedRange() == caret && client.markedRange() == mark
         }
@@ -193,7 +195,7 @@ final class RetongueInputController: IMKInputController {
                       let addition = prefixAnchor.insertion(in: value.string, original: prefix, range: range)
                 else { continue }
                 guard client.markedRange() == mark, client.selectedRange() == caret, client.length() == length,
-                      current(), input.pair == service.direction else { return nil }
+                      current(), input.pair == service.inputDirection else { return nil }
                 let accepted = pending.map { input.resume($0.resolved, appending: addition) } ?? input.paste(addition)
                 return accepted ? range : nil
             }
@@ -242,7 +244,7 @@ final class RetongueInputController: IMKInputController {
         autoSelection.interrupt()
         cancelSelection()
         if IsSecureEventInputEnabled() { discard(); return }
-        if input?.pair == service.direction {
+        if input?.pair == service.inputDirection {
             // Do not replay the current composition to a newly chosen endpoint.
             stop()
             input?.pauseTranslation()
@@ -253,10 +255,10 @@ final class RetongueInputController: IMKInputController {
     }
 
     private func syncDirection() {
-        guard let input, input.pair != service.direction else { return }
+        guard let input, input.pair != service.inputDirection else { return }
         stop()
         do {
-            let effect = try input.change(to: service.direction)
+            let effect = try input.change(to: service.inputDirection)
             switch effect {
             case .commit(let text): end(text, in: activeClient)
             case .translate: translate()
@@ -392,7 +394,7 @@ final class RetongueInputController: IMKInputController {
     }
 
     private var canEdit: Bool {
-        active && !IsSecureEventInputEnabled() && !SettingsWindow.shared.isEditing
+        service.translationEnabled && active && !IsSecureEventInputEnabled() && !SettingsWindow.shared.isEditing
             && displayed.isEmpty && input?.state.phase == .idle
     }
 
@@ -404,13 +406,13 @@ final class RetongueInputController: IMKInputController {
 
     private var canAutoTranslate: Bool {
         let enabled = UserDefaults.standard.object(forKey: AutoSelection.preferenceKey) as? Bool ?? true
-        guard enabled, active, let hostPID, let app = NSWorkspace.shared.frontmostApplication,
+        guard enabled, service.allowsTranslation, active, let hostPID, let app = NSWorkspace.shared.frontmostApplication,
               app.processIdentifier == hostPID, app.bundleIdentifier != "com.google.Chrome",
               app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return false }
         return AutoSelection.Conditions(
             enabled: enabled,
             active: active, selected: RetongueApplication.sourceSelected,
-            idle: displayed.isEmpty && input?.state.phase == .idle && input?.pair == service.direction
+            idle: displayed.isEmpty && input?.state.phase == .idle && input?.pair == service.inputDirection
                 && hostCommit == nil && pasteWatch == nil,
             secure: IsSecureEventInputEnabled(), settings: SettingsWindow.shared.isEditing,
             pair: service.direction
@@ -567,7 +569,7 @@ final class RetongueInputController: IMKInputController {
 
     private func processSelection(_ request: SelectionEdit, _ action: SelectionAction) {
         guard unchanged(request), let session else { cancelSelection(); return }
-        let title = action == .polish ? "原文润色" : "翻译  " + service.direction.label
+        let title = action == .polish ? "原文润色" : service.direction.label
         let detail: String
         switch session.currentRoute {
         case .apple: detail = "Apple 本地"
@@ -582,7 +584,8 @@ final class RetongueInputController: IMKInputController {
         }
         guard let part = request.next else { cancelSelection(); return }
         let current = request.completed
-        showSelection(title, detail: "\(detail)  ·  \(current + 1) / \(request.count)", working: true)
+        let progress = request.count > 1 ? " · \(current + 1)/\(request.count)" : ""
+        showSelection(title, detail: detail + progress, working: true)
         guard edit === request else { return }
         session.translate(text: part, reading: "", polish: action == .polish,
                           cloudNotBefore: automatic?.cloudNotBefore, onRoute: {
@@ -619,15 +622,12 @@ final class RetongueInputController: IMKInputController {
         guard canEdit, let client = activeClient else { cancelSelection(); return }
         let anchor = lastValidAnchor ?? NSRect(origin: NSEvent.mouseLocation, size: .zero)
         editVisible = true
-        var subtitle = detail
-        if automatic?.showHint == true {
-            subtitle += "\n可以在设置里关闭全选自动翻译。"
-            if !UserDefaults.standard.bool(forKey: AutoSelection.hintKey) {
-                UserDefaults.standard.set(true, forKey: AutoSelection.hintKey)
-            }
+        let hint = automatic?.showHint == true ? "可以在设置里关闭全选自动翻译。" : nil
+        if hint != nil && !UserDefaults.standard.bool(forKey: AutoSelection.hintKey) {
+            UserDefaults.standard.set(true, forKey: AutoSelection.hintKey)
         }
         SelectionPanel.shared.show(owner: self, anchor: anchor, level: client.windowLevel(),
-            title: title, detail: subtitle, result: result, working: working,
+            title: title, detail: detail, result: result, working: working, hint: hint,
             cancel: { [weak self] in self?.cancelSelection() },
             confirm: { [weak self, weak request = edit] in
                 guard let self, let request, self.edit === request else { return }
@@ -678,7 +678,7 @@ final class RetongueInputController: IMKInputController {
             guard held == [.control, .option], SelectionAction(keyCode: event.keyCode) != nil else { return false }
         }
         let composing = input.state.phase != .idle && !displayed.isEmpty
-        if !editVisible, !input.pair.direct, InlinePaste.shouldInsert(event.keyCode, held, composing: composing) {
+        if service.allowsTranslation, !editVisible, !input.pair.direct, InlinePaste.shouldInsert(event.keyCode, held, composing: composing) {
             if event.isARepeat { return true }
             if tryInlinePaste(requireComposition: held == [.command]) { return true }
             if held == [.command] { return false }
@@ -690,7 +690,7 @@ final class RetongueInputController: IMKInputController {
         guard active, !IsSecureEventInputEnabled(), !SettingsWindow.shared.isEditing else { return false }
         if InlinePaste.isSystemEdit(event.keyCode, held), !editVisible { return false }
         if held == [.control, .option], let action = SelectionAction(keyCode: event.keyCode) {
-            guard input.state.phase == .idle, displayed.isEmpty else { return false }
+            guard service.translationEnabled, input.state.phase == .idle, displayed.isEmpty else { return false }
             if !event.isARepeat { beginSelection(action) }
             return true
         }
@@ -710,7 +710,7 @@ final class RetongueInputController: IMKInputController {
             return true
         }
         syncDirection()
-        guard input.pair == service.direction else { return false }
+        guard input.pair == service.inputDirection else { return false }
         guard flags.isDisjoint(with: [.command, .control, .option]),
               let key = rimeKeyMapping(for: event, modifiers: flags) else {
             finishNow(sender)
@@ -764,7 +764,8 @@ final class RetongueInputController: IMKInputController {
     private func translate(alternative: Bool = false) {
         timer?.cancel()
         timer = nil
-        guard let input, activeClient != nil, !input.state.original.isEmpty else { return }
+        guard service.allowsTranslation, let input, input.pair == service.direction,
+              activeClient != nil, !input.state.original.isEmpty else { return }
         if IsSecureEventInputEnabled() { discard(); return }
         let revision = input.begin()
         let pair = input.pair
@@ -880,7 +881,7 @@ final class RetongueInputController: IMKInputController {
                                notice: notice) { [weak self] code in
             guard let self, self.active, let client = self.activeClient, let input = self.input,
                   input.state.revision == revision, input.state.phase == .choosing,
-                  input.pair == self.service.direction, !self.reconcileHostPaste() else { return }
+                  input.pair == self.service.inputDirection, !self.reconcileHostPaste() else { return }
             if IsSecureEventInputEnabled() || SettingsWindow.shared.isEditing { self.discard(); return }
             _ = self.dispatchKey(code, shift: false, input: input, client: client)
         }

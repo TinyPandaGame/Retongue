@@ -51,6 +51,21 @@ final class TranslationService {
     private(set) var settings = ServiceSettings()
     static let changed = Notification.Name("Retongue.translationChanged")
     private(set) var direction = LanguagePair()
+    private static let translationPreference = "Retongue.translationEnabled"
+    private let preferences: UserDefaults?
+    private(set) var translationEnabled: Bool
+    var allowsTranslation: Bool { translationEnabled && !direction.direct }
+    var inputDirection: LanguagePair {
+        translationEnabled ? direction : LanguagePair(source: direction.source, target: direction.source)
+    }
+
+    func setTranslationEnabled(_ enabled: Bool) {
+        guard translationEnabled != enabled else { return }
+        translationEnabled = enabled
+        preferences?.set(enabled, forKey: Self.translationPreference)
+        version += 1
+        NotificationCenter.default.post(name: Self.changed, object: self, userInfo: ["toggle": true])
+    }
     private(set) var scene = TranslationScene.daily
     private(set) var styles = SceneStyles()
     private var activeKey = ""
@@ -67,7 +82,10 @@ final class TranslationService {
     private var engine: OpaquePointer?
     var debounce: UInt32 { ds_engine_debounce_ms(engine) }
 
-    init(persist: Bool = false, local: LocalTranslation = .system) {
+    init(persist: Bool = false, local: LocalTranslation = .system, preferences: UserDefaults? = nil) {
+        let defaults = preferences ?? (persist ? UserDefaults.standard : nil)
+        self.preferences = defaults
+        translationEnabled = defaults?.object(forKey: Self.translationPreference) as? Bool ?? true
         self.local = local
         if persist {
             prefersApple = UserDefaults.standard.bool(forKey: Self.localPreference)
@@ -283,6 +301,7 @@ final class RetongueTranslationSession {
                    cloudNotBefore: ContinuousClock.Instant? = nil,
                    onRoute: @escaping @MainActor (TranslationRoute) -> Void = { _ in },
                    deliver: @escaping @MainActor (String, Bool, Bool) -> Void) {
+        guard owner.translationEnabled, polish || !pair.direct else { reset(); return }
         pending?.cancel()
         let generation = owner.version
         active = 0
@@ -334,6 +353,7 @@ final class RetongueTranslationSession {
 
     func start(text: String, reading: String, alternative: Bool = false, polish: Bool = false,
                deliver: @escaping @MainActor (String, Bool, Bool) -> Void) {
+        guard owner.translationEnabled, polish || !pair.direct else { reset(); return }
         let generation = owner.version
         if alternative {
             guard candidateVersion == generation else {
